@@ -16,6 +16,7 @@ SCORERS="$SOXHLET_ROOT/loop/scorers"
 COMFYUI_DIR="$SOXHLET_ROOT/loop/ComfyUI"
 VENV="$SOXHLET_ROOT/venv"
 SVENV="$SCORERS/venv"
+VLLM_VENV="$SOXHLET_ROOT/loop/vllm/venv"
 
 # Resolve yq "auto" paths using the config file.
 _yq_resolve() {

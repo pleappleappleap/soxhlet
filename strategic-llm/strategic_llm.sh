@@ -2,7 +2,8 @@
 # Strategic LLM component manager.
 #
 # macOS:          mlx_lm.server (MLX native, loads MLX model directory)
-# Linux/Windows:  llama_cpp.server (GGUF, CUDA or CPU)
+# Linux:          vLLM (NVFP4, NVIDIA Blackwell; default) or llama_cpp.server
+#                 (GGUF, any hardware), chosen by linux.server in config.yaml
 #
 # Both backends expose an OpenAI-compatible API.
 # Health check: GET /v1/models (neither server has a /health endpoint).
@@ -33,7 +34,8 @@ _resolve() {
     else
         LLM_NAME=$(yq '.strategic.model.linux.name' "$CFG" 2>/dev/null)
         : "${LLM_NAME:=}"
-        LLM_BACKEND=llama_cpp
+        LLM_BACKEND=$(yq '.strategic.model.linux.server // "vllm"' "$CFG" 2>/dev/null)
+        : "${LLM_BACKEND:=vllm}"
     fi
 
     LLM_MODEL="$LLM_DIR/$LLM_NAME"
@@ -51,6 +53,23 @@ _start() {
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
             --host 0.0.0.0
+    elif [ "$LLM_BACKEND" = "vllm" ]; then
+        # NVFP4 checkpoint on Blackwell. Untested. Tool calling is enabled because
+        # the pipeline's agent uses OpenAI-style tools; the FP8 KV cache halves
+        # cache memory.
+        if [ ! -d "$LLM_MODEL" ]; then
+            echo "==> strategic_llm: model directory not found at $LLM_MODEL — run 'make models'" >&2
+            return 1
+        fi
+        component_start strategic_llm \
+            "$VLLM_VENV/bin/python" -m vllm.entrypoints.openai.api_server \
+            --model "$LLM_MODEL" \
+            --port "$LLM_PORT" \
+            --host 0.0.0.0 \
+            --max-model-len "$LLM_CTX" \
+            --kv-cache-dtype fp8 \
+            --enable-auto-tool-choice \
+            --tool-call-parser qwen3_coder
     else
         if [ ! -f "$LLM_MODEL" ]; then
             echo "==> strategic_llm: GGUF model not found at $LLM_MODEL — run 'make models'" >&2
