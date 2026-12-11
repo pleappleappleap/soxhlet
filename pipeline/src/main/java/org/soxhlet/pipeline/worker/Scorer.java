@@ -2,14 +2,12 @@ package org.soxhlet.pipeline.worker;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.jdbc.core.support.AbstractSqlTypeValue;
 import org.springframework.jms.annotation.JmsListener;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,29 +20,21 @@ import org.springframework.web.client.RestClient;
 
 import org.postgresql.util.PGobject;
 
-import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Logger;
-import java.util.stream.StreamSupport;
 
 @Component
 public class Scorer {
 
     private static final Logger log = Logger.getLogger(Scorer.class.getName());
 
-    private static final List<String> VLM_SCORE_FIELDS = List.of(
-            "photorealism", "anatomical_coherence",
-            "interaction_plausibility", "lighting_consistency", "prompt_adherence");
-
     @Value("${scoring.clip-threshold:0.25}")
     private double clipThreshold;
 
     private final RestClient clipClient;
-    private final RestClient vlmClient;
     private final NamedParameterJdbcTemplate jdbc;
     private final JmsTemplate jmsTemplate;
     private final ObjectMapper mapper;
@@ -52,13 +42,11 @@ public class Scorer {
 
     public Scorer(
             @Qualifier("clipScorerClient") RestClient clipClient,
-            @Qualifier("vlmScorerClient") RestClient vlmClient,
             NamedParameterJdbcTemplate jdbc,
             JmsTemplate jmsTemplate,
             ObjectMapper mapper,
             PlatformTransactionManager txManager) {
         this.clipClient = clipClient;
-        this.vlmClient = vlmClient;
         this.jdbc = jdbc;
         this.jmsTemplate = jmsTemplate;
         this.mapper = mapper;
@@ -136,26 +124,6 @@ public class Scorer {
             embeddingStr = sb.toString();
         }
 
-        // -- VLM sidecar --------------------------------------------------------
-        String vlmEvalPrompt = null;
-        if (conversationId != null) {
-            List<String> prompts = jdbc.queryForList(
-                    "SELECT eval_prompt FROM session_vlm_prompts " +
-                    "WHERE conversation_id = :convId ORDER BY created_at DESC LIMIT 1",
-                    Map.of("convId", UUID.fromString(conversationId)), String.class);
-            if (!prompts.isEmpty()) vlmEvalPrompt = prompts.get(0);
-        }
-        java.util.Map<String, Object> vlmReqBody = new java.util.HashMap<>();
-        vlmReqBody.put("image_uuid", imageUuid);
-        vlmReqBody.put("image_path", imagePath);
-        vlmReqBody.put("prompt", prompt);
-        if (vlmEvalPrompt != null) vlmReqBody.put("eval_prompt", vlmEvalPrompt);
-        JsonNode vlmResult = vlmClient.post().uri("/score")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(vlmReqBody)
-                .retrieve()
-                .body(JsonNode.class);
-
         // -- North star similarity ----------------------------------------------
         Double northStarSimilarity = null;
         if (embeddingStr != null) {
@@ -178,20 +146,6 @@ public class Scorer {
             verdict = "candidate";
         }
 
-        // -- VLM sub-fields -----------------------------------------------------
-        ArrayNode issuesNode = vlmResult.has("issues")
-                ? (ArrayNode) vlmResult.get("issues") : mapper.createArrayNode();
-        ArrayNode recsNode = vlmResult.has("recommendations")
-                ? (ArrayNode) vlmResult.get("recommendations") : mapper.createArrayNode();
-        final String[] issues = StreamSupport.stream(issuesNode.spliterator(), false)
-                .map(JsonNode::asText).toArray(String[]::new);
-        final String[] recs = StreamSupport.stream(recsNode.spliterator(), false)
-                .map(JsonNode::asText).toArray(String[]::new);
-        ObjectNode vlmScores = mapper.createObjectNode();
-        for (String field : VLM_SCORE_FIELDS) {
-            if (vlmResult.has(field)) vlmScores.set(field, vlmResult.get(field));
-        }
-
         // -- Tx2: delete staging row, upsert scores, publish verdict -----------
         final String  finalVerdict         = verdict;
         final String  finalRejectionReason = rejectionReason;
@@ -207,19 +161,16 @@ public class Scorer {
                         INSERT INTO images (
                             image_uuid, session_uuid, sequence_number, prompt,
                             workflow_path, workflow_params, workflow_id, conversation_id,
-                            clip_score, vlm_scores, vlm_issues, vlm_recs,
+                            clip_score,
                             verdict, rejection_reason, image_path, embedding, north_star_similarity
                         ) VALUES (
                             :imageUuid, :sessionUuid, :seqNum, :prompt,
                             :workflowPath, :workflowParams, :workflowId, :conversationId,
-                            :clipScore, :vlmScores, :vlmIssues, :vlmRecs,
+                            :clipScore,
                             :verdict, :rejectionReason, :imagePath, :embedding, :northStarSim
                         )
                         ON CONFLICT (image_uuid) DO UPDATE SET
                             clip_score            = EXCLUDED.clip_score,
-                            vlm_scores            = EXCLUDED.vlm_scores,
-                            vlm_issues            = EXCLUDED.vlm_issues,
-                            vlm_recs              = EXCLUDED.vlm_recs,
                             verdict               = EXCLUDED.verdict,
                             rejection_reason      = EXCLUDED.rejection_reason,
                             embedding             = EXCLUDED.embedding,
@@ -236,21 +187,6 @@ public class Scorer {
                         .addValue("workflowId", workflowId != null ? UUID.fromString(workflowId) : null)
                         .addValue("conversationId", conversationId != null ? UUID.fromString(conversationId) : null)
                         .addValue("clipScore", clipScore)
-                        .addValue("vlmScores", pgObj("jsonb", mapper.writeValueAsString(vlmScores)))
-                        .addValue("vlmIssues", new AbstractSqlTypeValue() {
-                            @Override
-                            protected Object createTypeValue(Connection conn, int sqlType, String typeName)
-                                    throws SQLException {
-                                return conn.createArrayOf("text", issues);
-                            }
-                        }, Types.ARRAY)
-                        .addValue("vlmRecs", new AbstractSqlTypeValue() {
-                            @Override
-                            protected Object createTypeValue(Connection conn, int sqlType, String typeName)
-                                    throws SQLException {
-                                return conn.createArrayOf("text", recs);
-                            }
-                        }, Types.ARRAY)
                         .addValue("verdict", finalVerdict)
                         .addValue("rejectionReason", finalRejectionReason)
                         .addValue("imagePath", imagePath)
@@ -264,7 +200,7 @@ public class Scorer {
                     ObjectNode verdictMsg = buildVerdictMessage(
                             imageUuid, sessionUuid, sequenceNumber, prompt,
                             workflowPath, workflowId, conversationId, imagePath,
-                            clipScore, vlmScores, issues, recs, finalNorthStarSim);
+                            clipScore, finalNorthStarSim);
                     jmsTemplate.convertAndSend("loop.verdicts", mapper.writeValueAsString(verdictMsg));
                     log.info("Published verdict for " + imageUuid);
                 }
@@ -279,11 +215,9 @@ public class Scorer {
             String imageUuid, String sessionUuid, int sequenceNumber,
             String prompt, String workflowPath,
             String workflowId, String conversationId, String imagePath,
-            double clipScore, ObjectNode vlmScores,
-            String[] issues, String[] recs, Double northStarSimilarity) {
+            double clipScore, Double northStarSimilarity) {
         ObjectNode scores = mapper.createObjectNode()
                 .put("clip_score", clipScore);
-        scores.set("vlm_scores", vlmScores);
         if (northStarSimilarity != null) scores.put("north_star_similarity", northStarSimilarity);
 
         ObjectNode msg = mapper.createObjectNode();
@@ -297,12 +231,6 @@ public class Scorer {
         msg.put("conversation_id", conversationId != null ? conversationId : "");
         msg.put("image_path", imagePath != null ? imagePath : "");
         msg.set("scores", scores);
-        ArrayNode issuesNode = mapper.createArrayNode();
-        for (String i : issues) issuesNode.add(i);
-        msg.set("vlm_issues", issuesNode);
-        ArrayNode recsNode = mapper.createArrayNode();
-        for (String r : recs) recsNode.add(r);
-        msg.set("vlm_recs", recsNode);
         return msg;
     }
 

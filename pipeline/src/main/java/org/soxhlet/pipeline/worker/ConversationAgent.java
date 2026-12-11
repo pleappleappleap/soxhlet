@@ -149,8 +149,6 @@ public class ConversationAgent implements Runnable {
             String message = ConversationAgentManager.nullIfBlank(decision.path("message").asText(""));
             String action  = decision.path("decision").asText("await_input");
 
-            handleVlmEvalPrompt(decision);
-
             if ("accept".equals(action)) {
                 String imageUuid = decision.path("image_uuid").asText("");
                 requiresNew.execute(s -> {
@@ -225,6 +223,7 @@ public class ConversationAgent implements Runnable {
             body.put("model",       mgr.resolvedModelId);
             body.put("temperature", mgr.cfg.getTemperature());
             body.put("max_tokens",  maxTokens);
+            body.putObject("chat_template_kwargs").put("enable_thinking", thinkingEnabled);
             if (!lastChance) {
                 body.set("tools", tools);
                 if (forceToolUse) body.put("tool_choice", "required");
@@ -234,20 +233,7 @@ public class ConversationAgent implements Runnable {
             if (lastChance) {
                 prompt.add(mgr.mapper.createObjectNode()
                         .put("role", "user")
-                        .put("content", "Respond now with your JSON decision object only. /no_think"));
-            } else {
-                // Append thinking-mode suffix to the last user message so Qwen3 knows
-                // whether to emit a <think> block. Without this it defaults to thinking
-                // mode and frequently exhausts max_tokens before producing any output.
-                String thinkSuffix = thinkingEnabled ? " /think" : " /no_think";
-                for (int j = prompt.size() - 1; j >= 0; j--) {
-                    if ("user".equals(prompt.get(j).path("role").asText(""))) {
-                        ObjectNode patched = prompt.get(j).deepCopy();
-                        patched.put("content", patched.path("content").asText("") + thinkSuffix);
-                        prompt.set(j, patched);
-                        break;
-                    }
-                }
+                        .put("content", "Respond now with your JSON decision object only."));
             }
 
             ArrayNode msgArray = body.putArray("messages");
@@ -393,6 +379,12 @@ public class ConversationAgent implements Runnable {
                     toolResult.put("tool_call_id", toolCallId);
                     toolResult.put("content",      result);
                     conversation.add(toolResult);
+                    if ("submit_generation".equals(toolName)) stripImages(conversation);
+                    if (pendingImageMessage != null) {
+                        stripImages(conversation);
+                        conversation.add(pendingImageMessage);
+                        pendingImageMessage = null;
+                    }
                 }
                 continue;
             }
@@ -447,13 +439,6 @@ public class ConversationAgent implements Runnable {
 
     private ArrayNode buildToolDefinitions() {
         ArrayNode tools = mgr.mapper.createArrayNode();
-        tools.add(buildTool("analyze_image",
-                "Ask the VLM a free-form question about the current candidate image. " +
-                "Use image_path from your context as image_url.",
-                Map.of("image_url", "file:// URI of the image",
-                       "question",  "Your specific question about the image"),
-                List.of("image_url", "question")));
-
         tools.add(buildTool("get_available_models",
                 "Query ComfyUI for installed checkpoints, LoRAs, ControlNets, VAEs, UNETs, " +
                 "and available workflow files.",
@@ -528,11 +513,25 @@ public class ConversationAgent implements Runnable {
         tools.add(buildTool("wait_for_result",
                 "Poll for the scoring result of a submitted generation. Blocks (polls every 15s) until " +
                 "scoring is complete, the generation fails, or 10 minutes elapse. Returns a [SCORING RESULT] " +
-                "block with CLIP score, VLM scores, issues, recommendations, and budget remaining. " +
-                "After reading the result, emit accept (with image_uuid), give_up (with image_uuid), " +
+                "block with the CLIP score, north-star similarity and budget remaining, and then shows you the image " +
+                "itself in a follow-up message. Look at it, call record_assessment, then emit accept (with image_uuid), give_up (with image_uuid), " +
                 "or call submit_generation again with a revised prompt.",
                 Map.of("image_uuid", "The image_uuid returned by submit_generation"),
                 List.of("image_uuid")));
+
+        tools.add(buildTool("record_assessment",
+                "Record your own assessment of the image you were just shown, judged against the " +
+                "intent behind the request. Call this once per image, after looking at it and before " +
+                "you accept, give up, or submit a revised generation. Scores are numbers from 0 to 10.",
+                Map.of("image_uuid",               "The image_uuid you are assessing",
+                       "intent_adherence",         "0-10: how well the image matches what was asked for",
+                       "photorealism",             "0-10: how photographic it looks (or how well it fits the requested style)",
+                       "anatomical_coherence",     "0-10: correct anatomy, no extra or missing limbs or fingers",
+                       "interaction_plausibility", "0-10: objects and figures interact plausibly",
+                       "lighting_consistency",     "0-10: lighting and shadows agree with each other",
+                       "issues",                   "Specific problems you can see, one per line",
+                       "recommendations",          "Specific prompt or parameter changes to try, one per line"),
+                List.of("image_uuid", "intent_adherence", "issues")));
 
         return tools;
     }
@@ -568,7 +567,7 @@ public class ConversationAgent implements Runnable {
         log.info("Tool call [" + conversationId.substring(0, 8) + "]: " + toolName
                 + (argsJson.length() > 2 ? " " + argsJson.substring(0, Math.min(120, argsJson.length())) : ""));
         return switch (toolName) {
-            case "analyze_image"      -> executeAnalyzeImage(argsJson);
+            case "record_assessment"  -> executeRecordAssessment(argsJson);
             case "get_available_models" -> executeGetAvailableModels();
             case "get_workflow"       -> executeGetWorkflow(argsJson);
             case "install_model"      -> {
@@ -586,21 +585,6 @@ public class ConversationAgent implements Runnable {
             case "wait_for_result"      -> executeWaitForResult(argsJson);
             default -> "Unknown tool: " + toolName;
         };
-    }
-
-    private String executeAnalyzeImage(String argsJson) {
-        try {
-            JsonNode args = mgr.mapper.readTree(argsJson);
-            ObjectNode req = mgr.mapper.createObjectNode();
-            req.put("image_url", args.path("image_url").asText(""));
-            req.put("question",  args.path("question").asText(""));
-            JsonNode result = mgr.vlmClient.post().uri("/analyze")
-                    .contentType(MediaType.APPLICATION_JSON).body(req)
-                    .retrieve().body(JsonNode.class);
-            return result.path("answer").asText("(no answer)");
-        } catch (Exception e) {
-            return "Error: " + e.getMessage();
-        }
     }
 
     private Set<String> fetchInstalledCheckpoints() {
@@ -1166,7 +1150,6 @@ public class ConversationAgent implements Runnable {
             if (args.has("params"))     synth.set("generate_params",   args.get("params"));
             if (args.has("loras"))      synth.set("generate_loras",    args.get("loras"));
             if (args.has("graph_ops"))  synth.set("generate_graph_ops", args.get("graph_ops"));
-            if (args.has("vlm_eval_prompt")) handleVlmEvalPrompt(args);
 
             String ckptError = validateCheckpointGraphOps(synth);
             if (ckptError != null) return ckptError;
@@ -1185,6 +1168,118 @@ public class ConversationAgent implements Runnable {
         }
     }
 
+    // -- Tool: record_assessment ------------------------------------------------
+
+    private static double score(JsonNode args, String key) {
+        double v = args.path(key).asDouble(Double.NaN);
+        if (Double.isNaN(v)) {
+            try { v = Double.parseDouble(args.path(key).asText("").strip()); }
+            catch (NumberFormatException e) { return Double.NaN; }
+        }
+        return Math.max(0.0, Math.min(10.0, v));
+    }
+
+    private static String[] lines(JsonNode args, String key) {
+        JsonNode n = args.path(key);
+        List<String> out = new ArrayList<>();
+        if (n.isArray()) {
+            n.forEach(x -> out.add(x.asText()));
+        } else {
+            for (String s : n.asText("").split("\\R")) {
+                String v = s.replaceFirst("^\\s*[-*\\d.)]+\\s+", "").strip();
+                if (!v.isEmpty()) out.add(v);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private String executeRecordAssessment(String argsJson) {
+        try {
+            JsonNode args = mgr.mapper.readTree(argsJson);
+            String imageUuid = args.path("image_uuid").asText("");
+            if (imageUuid.isBlank()) return "Error: image_uuid is required";
+            ObjectNode scores = mgr.mapper.createObjectNode();
+            for (String dim : new String[]{"intent_adherence", "photorealism", "anatomical_coherence",
+                    "interaction_plausibility", "lighting_consistency"}) {
+                double v = score(args, dim);
+                if (!Double.isNaN(v)) scores.put(dim, v);
+            }
+            if (!scores.has("intent_adherence"))
+                return "Error: intent_adherence must be a number from 0 to 10";
+            String[] issues = lines(args, "issues");
+            String[] recs   = lines(args, "recommendations");
+            int updated = mgr.jdbc.update(
+                    "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs " +
+                    "WHERE image_uuid = :id",
+                    new MapSqlParameterSource()
+                            .addValue("scores", pgJson(mgr.mapper.writeValueAsString(scores)))
+                            .addValue("issues", issues, java.sql.Types.ARRAY)
+                            .addValue("recs",   recs,   java.sql.Types.ARRAY)
+                            .addValue("id",     UUID.fromString(imageUuid)));
+            if (updated == 0) return "Error: no image with image_uuid " + imageUuid;
+            return "Assessment recorded for " + imageUuid + ".";
+        } catch (Exception e) {
+            return "Error: " + e.getMessage();
+        }
+    }
+
+    private static org.postgresql.util.PGobject pgJson(String json) throws java.sql.SQLException {
+        org.postgresql.util.PGobject o = new org.postgresql.util.PGobject();
+        o.setType("jsonb");
+        o.setValue(json);
+        return o;
+    }
+
+    // -- Images in the agent's context ------------------------------------------
+    // The agent looks at the generated image itself. Tool results cannot carry
+    // images, so wait_for_result stages one here and the reasoning loop adds it as
+    // a user message. Only the newest image is kept; earlier ones are replaced by
+    // a placeholder, and nothing image-shaped is ever written to chat_messages.
+
+    private ObjectNode pendingImageMessage = null;
+
+    private static boolean hasImage(JsonNode message) {
+        JsonNode c = message.path("content");
+        if (!c.isArray()) return false;
+        for (JsonNode part : c) if ("image_url".equals(part.path("type").asText())) return true;
+        return false;
+    }
+
+    private void stripImages(List<ObjectNode> conversation) {
+        for (int i = 0; i < conversation.size(); i++) {
+            ObjectNode m = conversation.get(i);
+            if (!hasImage(m)) continue;
+            StringBuilder text = new StringBuilder();
+            for (JsonNode part : m.path("content"))
+                if ("text".equals(part.path("type").asText())) text.append(part.path("text").asText());
+            ObjectNode stripped = mgr.mapper.createObjectNode().put("role", m.path("role").asText("user"));
+            stripped.put("content", text + " [image removed from context]");
+            conversation.set(i, stripped);
+        }
+    }
+
+    private ObjectNode buildImageMessage(String imageUuid, String imagePath, String intent) {
+        try {
+            byte[] bytes = Files.readAllBytes(Path.of(imagePath));
+            String lower = imagePath.toLowerCase();
+            String mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
+                        : lower.endsWith(".webp") ? "image/webp" : "image/png";
+            String uri = "data:" + mime + ";base64," + java.util.Base64.getEncoder().encodeToString(bytes);
+            ObjectNode msg = mgr.mapper.createObjectNode().put("role", "user");
+            ArrayNode parts = msg.putArray("content");
+            parts.add(mgr.mapper.createObjectNode().put("type", "image_url")
+                    .set("image_url", mgr.mapper.createObjectNode().put("url", uri)));
+            parts.add(mgr.mapper.createObjectNode().put("type", "text").put("text",
+                    "This is the image for " + imageUuid + ". Compare it with what was asked for"
+                    + (intent != null && !intent.isBlank() ? " (generation prompt: " + intent + ")" : "")
+                    + ". Then call record_assessment."));
+            return msg;
+        } catch (Exception e) {
+            log.warning("Could not load image " + imagePath + " for the agent: " + e.getMessage());
+            return null;
+        }
+    }
+
     // -- New tool: wait_for_result ----------------------------------------------
 
     private String executeWaitForResult(String argsJson) {
@@ -1196,12 +1291,11 @@ public class ConversationAgent implements Runnable {
             long deadlineMs = System.currentTimeMillis() + 600_000;
 
             while (System.currentTimeMillis() < deadlineMs) {
-                // Check scoring complete: images row with vlm_scores
+                // Scoring is complete once the images row exists
                 List<Map<String, Object>> rows = mgr.jdbc.queryForList(
                     "SELECT image_path, verdict, rejection_reason, clip_score, " +
-                    "       north_star_similarity, vlm_scores, vlm_issues, vlm_recs, " +
-                    "       prompt, session_uuid " +
-                    "FROM images WHERE image_uuid = :id AND vlm_scores IS NOT NULL",
+                    "       north_star_similarity, prompt, session_uuid " +
+                    "FROM images WHERE image_uuid = :id",
                     Map.of("id", UUID.fromString(imageUuid)));
 
                 if (!rows.isEmpty()) {
@@ -1239,7 +1333,6 @@ public class ConversationAgent implements Runnable {
     private String buildWaitForResultResponse(String imageUuid, Map<String, Object> row) {
         try {
             String imagePath = (String) row.get("image_path");
-            String imageUrl = imagePath != null ? "file://" + imagePath : "(unknown)";
             String verdict = (String) row.get("verdict");
             String rejectionReason = (String) row.get("rejection_reason");
             double clipScore = row.get("clip_score") != null ? ((Number) row.get("clip_score")).doubleValue() : 0;
@@ -1247,48 +1340,14 @@ public class ConversationAgent implements Runnable {
             String prompt = (String) row.get("prompt");
             String sessionUuid = row.get("session_uuid").toString();
 
-            JsonNode vlmScores = null; JsonNode vlmIssues = null; JsonNode vlmRecs = null;
-            try {
-                if (row.get("vlm_scores") != null)
-                    vlmScores = mgr.mapper.readTree(row.get("vlm_scores").toString());
-                if (row.get("vlm_issues") != null) {
-                    Object[] arr = (Object[]) ((java.sql.Array) row.get("vlm_issues")).getArray();
-                    ArrayNode node = mgr.mapper.createArrayNode();
-                    for (Object e : arr) node.add(e != null ? e.toString() : "");
-                    vlmIssues = node;
-                }
-                if (row.get("vlm_recs") != null) {
-                    Object[] arr = (Object[]) ((java.sql.Array) row.get("vlm_recs")).getArray();
-                    ArrayNode node = mgr.mapper.createArrayNode();
-                    for (Object e : arr) node.add(e != null ? e.toString() : "");
-                    vlmRecs = node;
-                }
-            } catch (Exception ignored) {}
-
             StringBuilder sb = new StringBuilder("[SCORING RESULT]\n");
             sb.append("image_uuid: ").append(imageUuid).append("\n");
-            sb.append("image_url:  ").append(imageUrl).append("\n");
             sb.append("verdict:    ").append(verdict != null ? verdict : "candidate").append("\n");
             if (rejectionReason != null) sb.append("rejected:   ").append(rejectionReason).append("\n");
             sb.append("\n");
             sb.append(String.format("CLIP score:       %.4f%n", clipScore));
             if (northStarSim != null) sb.append(String.format("North star sim:   %.4f%n", northStarSim));
 
-            if (vlmScores != null && !vlmScores.isMissingNode()) {
-                sb.append("\nVLM scores:\n");
-                for (String dim : new String[]{"photorealism","anatomical_coherence","interaction_plausibility",
-                        "lighting_consistency","prompt_adherence"}) {
-                    sb.append(String.format("  %-30s %s%n", dim, vlmScores.has(dim) ? vlmScores.get(dim).asText() : "n/a"));
-                }
-            }
-            if (vlmIssues != null && vlmIssues.isArray() && vlmIssues.size() > 0) {
-                sb.append("\nIssues:\n");
-                for (JsonNode issue : vlmIssues) sb.append("  - ").append(issue.asText()).append("\n");
-            }
-            if (vlmRecs != null && vlmRecs.isArray() && vlmRecs.size() > 0) {
-                sb.append("\nRecommendations:\n");
-                for (JsonNode rec : vlmRecs) sb.append("  - ").append(rec.asText()).append("\n");
-            }
             sb.append("\nGeneration prompt: ").append(prompt != null ? prompt : "").append("\n");
 
             if (sessionUuid != null && !sessionUuid.isBlank()) {
@@ -1298,6 +1357,11 @@ public class ConversationAgent implements Runnable {
                             budget.maxRetries() - budget.retriesUsed(),
                             budget.maxInpaints() - budget.inpaintsUsed()));
                 } catch (Exception ignored) {}
+            }
+
+            if (imagePath != null && !"rejected".equals(verdict)) {
+                pendingImageMessage = buildImageMessage(imageUuid, imagePath, prompt);
+                sb.append("\nThe image follows in the next message.\n");
             }
 
             // Save scoring result to chat history
@@ -1362,8 +1426,7 @@ public class ConversationAgent implements Runnable {
                 workflows.isEmpty() ? "(none in loop/workflows/)" : String.join(", ", workflows)).append("\n");
 
         // Accept thresholds — loaded from config.yaml each call, not hardcoded.
-        sb.append(String.format("Accept thresholds: VLM mean >= %.1f | CLIP >= %.2f%n",
-                mgr.cfg.getDecisions().getAcceptVlmMeanMin(),
+        sb.append(String.format("Accept threshold: CLIP >= %.2f (a coarse category check; you judge the rest by looking at the image)%n",
                 mgr.cfg.getDecisions().getAcceptClipMin()));
         return sb.toString();
     }
@@ -1454,21 +1517,6 @@ public class ConversationAgent implements Runnable {
         } catch (Exception e) {
             log.warning("createWorkflow failed: " + e.getMessage());
             return null;
-        }
-    }
-
-    // -- VLM eval prompt --------------------------------------------------------
-
-    private void handleVlmEvalPrompt(JsonNode decision) {
-        String evalPrompt = ConversationAgentManager.nullIfBlank(decision.path("vlm_eval_prompt").asText(""));
-        if (evalPrompt == null) return;
-        try {
-            mgr.jdbc.update(
-                    "INSERT INTO session_vlm_prompts (conversation_id, eval_prompt) " +
-                    "VALUES (:convId, :prompt)",
-                    Map.of("convId", UUID.fromString(conversationId), "prompt", evalPrompt));
-        } catch (Exception e) {
-            log.warning("handleVlmEvalPrompt failed: " + e.getMessage());
         }
     }
 

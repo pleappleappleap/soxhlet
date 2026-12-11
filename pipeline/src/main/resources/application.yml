@@ -42,8 +42,6 @@ management:
 sidecars:
   clip-scorer:
     url: http://localhost:12002
-  vlm-scorer:
-    url: http://localhost:12004
 
 tactical-llm:
   system-prompt-file: loop/tactical-llm/system_prompt.md
@@ -58,7 +56,6 @@ tactical-llm:
   decisions:
     max-retries: 3
     max-inpaints: 2
-    accept-vlm-mean-min: 7.0
     accept-clip-min: 0.20
 
 comfyui:

@@ -50,7 +50,7 @@ public class TasteService {
         // Count feedback rows since the last synthesis for this workflow.
         List<Map<String, Object>> recent = jdbc.queryForList(
                 """
-                SELECT uf.rating, uf.comment, i.prompt, i.vlm_scores, i.vlm_issues
+                SELECT uf.rating, uf.comment, i.prompt, i.agent_scores, i.agent_issues
                 FROM user_feedback uf
                 JOIN images i ON i.image_uuid = uf.image_uuid
                 WHERE uf.workflow_id = :wfId

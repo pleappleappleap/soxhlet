@@ -35,9 +35,9 @@ CREATE TABLE images (
     conversation_id  UUID        REFERENCES conversations,
     clip_score       FLOAT,
     artifact_score   FLOAT,
-    vlm_scores       JSONB,
-    vlm_issues       TEXT[],
-    vlm_recs         TEXT[],
+    agent_scores     JSONB,        -- the tactical agent's own assessment of the image
+    agent_issues     TEXT[],
+    agent_recs       TEXT[],
     verdict          TEXT,         -- candidate | rejected
     rejection_reason TEXT,
     decision         TEXT,         -- accepted | retry | inpaint | give_up

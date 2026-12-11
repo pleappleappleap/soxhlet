@@ -33,14 +33,11 @@ public class TacticalLlmConfig {
     public static class Decisions {
         private int maxRetries = 3;
         private int maxInpaints = 2;
-        private double acceptVlmMeanMin = 7.0;
         private double acceptClipMin = 0.30;
         public int getMaxRetries() { return maxRetries; }
         public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
         public int getMaxInpaints() { return maxInpaints; }
         public void setMaxInpaints(int maxInpaints) { this.maxInpaints = maxInpaints; }
-        public double getAcceptVlmMeanMin() { return acceptVlmMeanMin; }
-        public void setAcceptVlmMeanMin(double acceptVlmMeanMin) { this.acceptVlmMeanMin = acceptVlmMeanMin; }
         public double getAcceptClipMin() { return acceptClipMin; }
         public void setAcceptClipMin(double acceptClipMin) { this.acceptClipMin = acceptClipMin; }
     }

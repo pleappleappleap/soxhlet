@@ -9,7 +9,4 @@ ALTER TABLE images              ADD  COLUMN embedding text;
 ALTER TABLE north_star          DROP COLUMN IF EXISTS embedding;
 ALTER TABLE north_star          ADD  COLUMN embedding text;
 
-ALTER TABLE session_vlm_prompts DROP COLUMN IF EXISTS embedding;
-ALTER TABLE session_vlm_prompts ADD  COLUMN embedding text;
-
 DROP INDEX IF EXISTS images_embedding_idx;

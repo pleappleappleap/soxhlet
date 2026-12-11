@@ -36,7 +36,6 @@ public class ConversationAgentManager {
     final TacticalLlmConfig cfg;
     final ContextService contextService;
     final RestClient llmClient;
-    final RestClient vlmClient;
     final RestClient comfyuiClient;
     final RestClient searxngClient;
     final GalleryBroadcastService galleryBroadcast;
@@ -59,7 +58,6 @@ public class ConversationAgentManager {
             ChatBroadcastService chatBroadcast,
             ApplicationContext applicationContext,
             @Qualifier("tacticalLlmClient")  RestClient llmClient,
-            @Qualifier("vlmScorerClient")    RestClient vlmClient,
             @Qualifier("comfyuiClient")      RestClient comfyuiClient,
             @Qualifier("searxngClient")      RestClient searxngClient,
             @Value("${tactical-llm.restart-script:loop/tactical_llm.sh}") String llmRestartScript,
@@ -78,7 +76,6 @@ public class ConversationAgentManager {
         this.applicationContext = applicationContext;
         this.llmRestartScript = llmRestartScript;
         this.llmClient        = llmClient;
-        this.vlmClient        = vlmClient;
         this.comfyuiClient    = comfyuiClient;
         this.searxngClient    = searxngClient;
         this.systemPromptPath = Path.of(systemPromptFile).toAbsolutePath().normalize();
