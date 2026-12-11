@@ -1,72 +1,96 @@
 # Loop Subsystem
 
-The generation loop subsystem. Accepts generation requests via the `loop.generate`
-anycast queue, generates images via ComfyUI, scores them across three independent
-dimensions, and feeds candidates to the tactical LLM for a decision.
+The generation loop. An LLM agent (one per conversation, hosted in the Java
+pipeline) submits generation requests to the `loop.generate` queue. ComfyUI
+generates the image, the scorer sidecars evaluate it, and the agent reads the
+scores and decides whether to accept it or try again.
 
 ## Components
 
 | Component | Language | Role |
 |-----------|----------|------|
-| `pipeline` | Java / Spring Boot | Browser UI backend; drives ComfyUI; calls scorer sidecars; runs tactical LLM agentic loop |
-| `clip_scorer.py` | Python (FastAPI) | ViT-L-14 CLIP semantic similarity; exposes `/score` and `/embed_text` |
-| `artifact_scorer.py` | Python (FastAPI) | AI artifact detection; exposes `/score` |
-| `vlm_scorer.py` | Python (FastAPI) | VLM holistic evaluation + `/analyze` endpoint for tactical LLM tool use |
+| `pipeline` | Java / Spring Boot | Browser UI backend; drives ComfyUI; calls the scorer sidecars; hosts the conversation agents |
+| `clip_scorer.py` | Python (FastAPI) | CLIP semantic similarity and image embeddings; exposes `/score` and `/embed_text` |
+| `vlm_scorer.py` | Python (FastAPI) | VLM holistic evaluation; `/score`, plus `/analyze` for the agent's `analyze_image` tool |
+| tactical LLM server | Python (mlx_lm / llama_cpp) | Backs the conversation agent; port 12001 |
 
 ## Starting the Loop
 
+Use the top-level manager:
+
 ```bash
-~/soxhlet/loop.sh start
+~/soxhlet/soxhlet.sh start
 ```
 
-`loop.sh` starts components in dependency order:
-1. Middleware: Artemis + PostgreSQL (K3s via `middleware.sh`); port-forwards to 12007/12008/12009
-2. **Parallel**: ComfyUI (port 12006), tactical LLM server (mlx_lm.server on port 12001)
-3. Scorers: clip (12002), artifact (12003), vlm (12004)
-4. Spring Boot pipeline (port 12000)
+This starts middleware if needed, then calls `loop/loop.sh`, which starts the
+components in dependency order:
+1. Middleware: Artemis, PostgreSQL, and SearXNG (K3s via `middleware.sh`); port-forwards to 12007, 12008/12009, and 12010
+2. ComfyUI (port 12006), the tactical LLM server (mlx_lm.server on port 12001), and the CLIP (12002) and VLM (12004) scorers; `loop.sh` waits until all are healthy
+3. Spring Boot pipeline (port 12000)
+
+`loop.sh` also forks a background monitor that starts strategic mode if the
+pipeline exits after an `escalate` decision with a pending row in
+`pipeline_events`.
 
 ## Stopping the Loop
 
 ```bash
-~/soxhlet/loop.sh stop
+~/soxhlet/soxhlet.sh stop
 ```
+
+## Scripts
+
+| Script | Role |
+|--------|------|
+| `loop.sh` | Loop mode manager (start, stop, restart, status, health) |
+| `comfyui.sh`, `tactical_llm.sh`, `clip_scorer.sh`, `vlm_scorer.sh`, `pipeline.sh` | Per-component start/stop/health |
+| `lib/component.sh` | Shared helpers: PID files, log files, health waits |
+
+Component logs are in `/tmp/ai-loop/<component>.log`.
 
 ## Monitoring
 
-- **Browser UI**: http://localhost:12000  -  real-time image gallery
-- **Strategic UI**: http://localhost:12000/strategic/  -  strategic session control
+- **Browser UI**: http://localhost:12000, with a real-time image gallery and chat
 - **Artemis management console**: http://localhost:12009
 
 ## Address Topology
 
 ```
-loop.generate    [anycast / AMQP 1.0]  WorkflowController/ChatWsHandler -> ComfyUiWorker
+loop.generate    [anycast / AMQP 1.0]  ConversationAgent / WorkflowController -> ComfyUiWorker
 loop.generated   [anycast / AMQP 1.0]  ComfyUiWorker -> Scorer
-loop.verdicts    [anycast / AMQP 1.0]  Scorer (candidates only) -> TacticalLlmCaller
-loop.retry       [anycast / AMQP 1.0]  TacticalLlmCaller -> ComfyUiWorker
-loop.inpaint     [anycast / AMQP 1.0]  TacticalLlmCaller -> ComfyUiWorker
+loop.verdicts    [anycast / AMQP 1.0]  Scorer (candidates only) -> ConversationAgentManager
+loop.retry       [anycast / AMQP 1.0]  (no publisher) -> ComfyUiWorker
+loop.inpaint     [anycast / AMQP 1.0]  (no publisher) -> ComfyUiWorker
 pipeline.dead    [anycast / AMQP 1.0]  DLX -> (no active consumer)
 ```
 
-Rejected images (below CLIP or artifact threshold) are written to PostgreSQL but not
-published to any queue.
+Images below the CLIP threshold are written to PostgreSQL but not published to
+any queue. The agent reads results by polling the `images` table;
+`ConversationAgentManager` consumes `loop.verdicts` only to stage a recovery
+record in `pending_decisions`. A retry is a new message on `loop.generate`.
 
-WebSocket gallery events (`image_ready`, `decision`) are broadcast directly in-process
-by `GalleryBroadcastService` — they do not go through the broker.
+WebSocket events (`image_ready`, `decision`, and the chat events) are
+broadcast directly in-process by `GalleryBroadcastService` and
+`ChatBroadcastService`. They do not go through the broker.
 
 ## Threshold Configuration
 
-Thresholds are set in `config.yaml`  -  no rebuild required:
+Thresholds are set in `config.yaml`:
 
 ```yaml
 thresholds:
-  clip:                0.25   # reject if CLIP score < this
-  artifact:            0.50   # reject if AI confidence > this
+  clip:                0.15   # reject if CLIP score < this
   score_timeout_secs:  60
 
 tactical:
   decisions:
-    accept_vlm_mean_min: 7.0  # minimum mean VLM score to pass to TacticalLlmCaller
+    accept_vlm_mean_min: 7.0  # accept thresholds reported to the agent
+    accept_clip_min:     0.20
 ```
 
-See ARCHITECTURE.pdf for calibration procedure.
+`loop.sh` exports these as Spring Boot environment variables when it starts
+the pipeline, so changes take effect after `soxhlet.sh restart`. The CLIP
+threshold is enforced by the `Scorer`. The accept thresholds are written into
+the agent's context and applied by the agent itself.
+
+See ARCHITECTURE.pdf for the calibration procedure.
