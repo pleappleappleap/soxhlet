@@ -166,6 +166,7 @@ public class ComfyUiWorker {
         JsonNode graphOps = msg.has("graph_ops") ? msg.get("graph_ops") : mapper.createArrayNode();
         JsonNode lorasNode = msg.has("loras") ? msg.get("loras") : mapper.createArrayNode();
         String modelType = msg.path("model_type").asText(null);
+        String negativeAdditions = msg.path("negative_prompt").asText(null);
         String sessionUuid = msg.path("session_uuid").asText("");
         int sequenceNumber = msg.path("sequence_number").asInt(0);
         String workflowId = nullIfBlank(msg.path("workflow_id").asText(""));
@@ -182,6 +183,8 @@ public class ComfyUiWorker {
         if (graphOps.isArray() && graphOps.size() > 0) {
             workflow = applyGraphOps(workflow, (ArrayNode) graphOps);
         }
+
+        String effectiveNegative = applyNegative(workflow, negativeAdditions);
 
         String promptId = existingPromptId;
         String clientId = null;
@@ -213,6 +216,7 @@ public class ComfyUiWorker {
         // Tx2 (REQUIRES_NEW): delete staging, insert initial images row, publish loop.generated
         final String finalPromptId2 = promptId;
         final String finalOutput = outputPath;
+        final String finalNegative = effectiveNegative;
         final String finalWorkflowId = workflowId;
         final String finalConvId = conversationId;
         requiresNew.execute(status -> {
@@ -224,11 +228,12 @@ public class ComfyUiWorker {
                         """
                         INSERT INTO images (
                             image_uuid, session_uuid, sequence_number, prompt,
-                            workflow_path, workflow_params, workflow_id, conversation_id, image_path
+                            workflow_path, workflow_params, workflow_id, conversation_id, image_path,
+                            negative_prompt
                         ) VALUES (
                             :imageUuid::uuid, :sessionUuid::uuid, :seqNum, :prompt,
                             :workflowPath, :workflowParams::jsonb, :workflowId::uuid, :conversationId::uuid,
-                            :imagePath
+                            :imagePath, :negativePrompt
                         ) ON CONFLICT DO NOTHING
                         """,
                         new MapSqlParameterSource()
@@ -240,7 +245,8 @@ public class ComfyUiWorker {
                                 .addValue("workflowParams", mapper.writeValueAsString(workflowParams))
                                 .addValue("workflowId", finalWorkflowId)
                                 .addValue("conversationId", finalConvId)
-                                .addValue("imagePath", finalOutput));
+                                .addValue("imagePath", finalOutput)
+                                .addValue("negativePrompt", finalNegative));
 
                 // Ensure budget row exists for this session
                 ensureBudget(sessionUuid, finalWorkflowId, finalConvId);
@@ -606,6 +612,25 @@ public class ComfyUiWorker {
     }
 
     // -- ComfyUI HTTP + WebSocket -----------------------------------------------
+
+    /**
+     * Adds the agent's negative terms to the workflow's negative prompt node and returns the text sent.
+     * Returns null when the workflow has no such node and nothing was asked for.
+     */
+    private String applyNegative(ObjectNode workflow, String additions) {
+        String effective = null;
+        for (JsonNode node : workflow) {
+            if (!"CLIPTextEncode".equals(node.path("class_type").asText(""))) continue;
+            if (!node.path("_meta").path("title").asText("").toLowerCase().contains("negative")) continue;
+            ObjectNode inputs = (ObjectNode) node.path("inputs");
+            if (!inputs.path("text").isTextual()) continue;       // wired from another node, not literal text
+            effective = NegativePrompt.merge(inputs.path("text").asText(""), additions);
+            inputs.put("text", effective);
+        }
+        if (effective == null && additions != null && !additions.isBlank())
+            throw new IllegalStateException("the workflow has no negative prompt node to add to");
+        return effective;
+    }
 
     private String[] submitWorkflow(ObjectNode workflow, String promptOverride) throws Exception {
         if (promptOverride != null && !promptOverride.isBlank()) {

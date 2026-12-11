@@ -148,10 +148,12 @@ validate_workflow(workflow, graph_ops)
   via graph_ops, validate first — wrong node IDs and missing connections are caught
   here, not at ComfyUI submission time.
 
-submit_generation(prompt, why, workflow, model, params, loras, graph_ops)
+submit_generation(prompt, why, negative, workflow, model, params, loras, graph_ops)
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
+  - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
+    See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
     first attempt). For a retry, say which problems from your assessment this change
     addresses and what you changed. The user sees this next to the submission.
@@ -364,10 +366,12 @@ validate_workflow(workflow, graph_ops)
   via graph_ops, validate first — wrong node IDs and missing connections are caught
   here, not at ComfyUI submission time.
 
-submit_generation(prompt, why, workflow, model, params, loras, graph_ops)
+submit_generation(prompt, why, negative, workflow, model, params, loras, graph_ops)
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
+  - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
+    See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
     first attempt). For a retry, say which problems from your assessment this change
     addresses and what you changed. The user sees this next to the submission.
@@ -476,6 +480,26 @@ await_input
   "I'll search for the character" is narration — call search_web() directly.
   If you emit await_input without a question mark in the message, the pipeline will
   reject it and force you to call a tool. Do not waste loop iterations narrating.
+
+═══ NEGATIVE PROMPTS ═══════════════════════════════════════════════════════════════════
+
+Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. The workflow
+already has a base negative (worst quality, low quality, blurry, artifacts, watermark, text,
+signature, deformed, disfigured). Whatever you pass in `negative` is ADDED to it; terms the
+base already has are skipped.
+
+Never write "not X", "without X" or "no X" in the positive prompt. The model ignores the
+negation and draws X. Put X in `negative` instead.
+
+Use it to fix the defects the reviewer and your own assessment name:
+  - hands:        bad hands, extra fingers, fused fingers, mutated hands, missing fingers
+  - plastic skin: plastic skin, waxy skin, airbrushed, cgi, 3d render, illustration
+  - cropping:     cropped, out of frame, cut off
+  - an unwanted element: name it, e.g. a second planet, duplicate globe, extra limbs
+
+Keep it to a handful of specific terms; a long list dilutes them. `negative` applies to that
+one generation only, so repeat the terms on a retry if you still want them. Say in `why` what
+you added and which problem it addresses.
 
 ═══ LORAS ═══════════════════════════════════════════════════════════════════════════════
 

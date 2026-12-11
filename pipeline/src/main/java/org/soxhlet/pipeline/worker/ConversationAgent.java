@@ -573,6 +573,7 @@ public class ConversationAgent implements Runnable {
                 "You MUST call wait_for_result(image_uuid) afterward to get the scoring result.",
                 Map.of(
                     "prompt",    "Comma-separated tag prompt",
+                    "negative",  "Comma-separated terms to ADD to the negative prompt: what you do NOT want to see (e.g. bad hands, extra fingers). Never put 'not X' in the positive prompt",
                     "why",       "One or two sentences for the user: for a retry, which problems from your assessment this change addresses and what you changed (required for retries)",
                     "workflow",  "(optional) workflow filename from get_available_models",
                     "model",     "(optional) sd15 | flux | auto",
@@ -777,6 +778,27 @@ public class ConversationAgent implements Runnable {
     private static final java.util.regex.Pattern CKPT_NAME =
             java.util.regex.Pattern.compile("\"ckpt_name\"\\s*:\\s*\\\\?\"([^\"\\\\]+)");
 
+    /** An error for the agent if the chosen workflow has no negative prompt node to add to, else null. */
+    private String checkNegativeSupported(String workflowName) {
+        try {
+            if (workflowName.isBlank()) {
+                List<String> available = listWorkflowNames();
+                if (available.isEmpty()) return null;      // queueing reports that problem itself
+                workflowName = available.get(0);
+            }
+            JsonNode wf = mgr.mapper.readTree(Files.readString(mgr.workflowsDir.resolve(workflowName)));
+            for (JsonNode node : wf)
+                if ("CLIPTextEncode".equals(node.path("class_type").asText(""))
+                        && node.path("_meta").path("title").asText("").toLowerCase().contains("negative")
+                        && node.path("inputs").path("text").isTextual())
+                    return null;
+            return "[NO NEGATIVE PROMPT] The workflow " + workflowName + " has no negative prompt node, so "
+                    + "`negative` cannot be applied. Submit again without it, or choose a workflow that has one.";
+        } catch (Exception e) {
+            return "Error: could not read the workflow to check for a negative prompt node: " + e.getMessage();
+        }
+    }
+
     /** What a generation is about to use: workflow, checkpoint, size, sampler, LoRAs and the prompt. */
     private String describeSubmission(JsonNode args) {
         String workflow = args.path("workflow").asText("");
@@ -813,10 +835,12 @@ public class ConversationAgent implements Runnable {
             parts.add("LoRAs " + String.join(", ", names));
         }
         String prompt = args.path("prompt").asText("");
+        String negative = args.path("negative").asText("").strip();
         String why = args.path("why").asText("").strip();
         return (why.isEmpty() ? "" : why + "\n\n")
                 + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
-                + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt);
+                + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt)
+                + (negative.isEmpty() ? "" : "\n\nAdded to the negative prompt: " + negative);
     }
 
     /** One-line description of a tool call for the user, or null when it needs none. */
@@ -1426,6 +1450,12 @@ public class ConversationAgent implements Runnable {
             if (args.has("params"))     synth.set("generate_params",   args.get("params"));
             if (args.has("loras"))      synth.set("generate_loras",    args.get("loras"));
             if (args.has("graph_ops"))  synth.set("generate_graph_ops", args.get("graph_ops"));
+            String negative = args.path("negative").asText("").strip();
+            if (!negative.isEmpty()) {
+                String problem = checkNegativeSupported(args.path("workflow").asText(""));
+                if (problem != null) return problem;
+                synth.put("generate_negative", negative);
+            }
 
             String ckptError = validateCheckpointGraphOps(synth);
             if (ckptError != null) return ckptError;
@@ -1808,6 +1838,8 @@ public class ConversationAgent implements Runnable {
             genMsg.put("workflow_id",     workflowState.get("workflow_id"));
             genMsg.put("conversation_id", conversationId);
             genMsg.put("prompt",          prompt);
+            String negative = decision.path("generate_negative").asText("");
+            if (!negative.isBlank()) genMsg.put("negative_prompt", negative);
             genMsg.put("model_type",      modelType);
             genMsg.set("workflow_params", params);
             genMsg.set("graph_ops",       graphOps);
