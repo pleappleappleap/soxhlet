@@ -68,12 +68,13 @@ public class ChatBroadcastService {
         broadcast(conversationId, msg);
     }
 
-    /** A transient one-line note about what the agent is doing; the UI drops it when the reply arrives. */
-    public void sendStatus(String conversationId, String text) {
+    /** A complete agent message sent mid-turn. Unlike a chunk it does not join the streamed reply, and unlike done it leaves the input state alone. */
+    public void sendAgentMessage(String conversationId, String text) {
         ObjectNode msg = mapper.createObjectNode();
-        msg.put("type", "status");
+        msg.put("type", "agent_message");
         msg.put("conversation_id", conversationId);
         msg.put("text", text);
+        msg.put("created_at", java.time.Instant.now().toString());
         broadcast(conversationId, msg);
     }
 

@@ -251,9 +251,7 @@
   .chat-msg.user p    { margin: 0; }
   .chat-msg.assistant { background: var(--surface); border: 1px solid var(--border); align-self: flex-start; white-space: normal; }
   .chat-msg.system    { background: transparent; color: var(--muted); font-size: 10px; text-align: center; align-self: center; }
-  .chat-msg.status    { background: transparent; color: var(--muted); font-size: 11px; font-style: italic; align-self: flex-start; padding: 2px 4px; }
-  .chat-msg.status::before { content: "● "; color: var(--accent); animation: status-pulse 1.2s ease-in-out infinite; }
-  @keyframes status-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+  .chat-msg[data-time]::after { content: attr(data-time); display: block; margin-top: 4px; font-size: 9px; color: var(--muted); }
   .chat-msg.dl-progress {
     font-family: monospace; font-size: 11px; color: var(--muted);
     background: rgba(124,92,191,0.08); border-left: 2px solid var(--accent);
@@ -547,21 +545,18 @@ function connectChatWs() {
       const forConv = chunk.conversation_id;
       if (forConv && forConv !== state.activeConvId) return;
       if (chunk.type === 'chunk') {
-        clearStatus();
         appendChatChunk(chunk.text);
-      } else if (chunk.type === 'status') {
-        showStatus(chunk.text);
+      } else if (chunk.type === 'agent_message') {
+        appendChatMsg('assistant', chunk.text, chunk.created_at);
       } else if (chunk.type === 'progress') {
         updateDownloadProgress(chunk.text);
       } else if (chunk.type === 'done') {
-        clearStatus();
         clearDownloadProgress();
         finalizeChatResponse();
         document.getElementById('btn-send').disabled = false;
         document.getElementById('chat-input').disabled = false;
         document.getElementById('chat-input').focus();
       } else if (chunk.type === 'error') {
-        clearStatus();
         clearDownloadProgress();
         appendChatMsg('system', `Error: ${chunk.text}`);
         document.getElementById('btn-send').disabled = false;
@@ -827,7 +822,7 @@ async function switchConversation(convId) {
   try {
     const hist = await api('GET', `/history?conversation_id=${convId}&workflow_id=&limit=30`);
     if (hist.chat?.length) {
-      hist.chat.forEach(m => appendChatMsg(m.role, m.content));
+      hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
     }
   } catch {}
 
@@ -862,7 +857,7 @@ async function selectWorkflow(wf) {
       const hist = await api('GET',
         `/history?conversation_id=${state.activeConvId}&workflow_id=${wf.workflow_id}&limit=30`);
       if (hist.chat?.length) {
-        hist.chat.forEach(m => appendChatMsg(m.role, m.content));
+        hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
       }
     } catch {}
   }
@@ -882,10 +877,17 @@ function renderMarkdown(text) {
 }
 
 // ── Chat ───────────────────────────────────────────────────────────────────────
-function appendChatMsg(role, text) {
+function fmtMsgTime(ts) {
+  const d = ts ? new Date(ts) : new Date();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString()} ${time}`;
+}
+
+function appendChatMsg(role, text, ts) {
   const msgs = document.getElementById('chat-messages');
   const el = document.createElement('div');
   el.className = `chat-msg ${role}`;
+  if (role !== 'system') el.dataset.time = fmtMsgTime(ts);
   if (role === 'system') {
     el.textContent = text;
   } else {
@@ -915,20 +917,6 @@ function finalizeChatResponse() {
   }
   _streamEl = null;
   _streamText = '';
-}
-
-let _statusEl = null;
-function showStatus(text) {
-  if (!_statusEl) {
-    _statusEl = document.createElement('div');
-    _statusEl.className = 'chat-msg status';
-  }
-  _statusEl.textContent = text;
-  document.getElementById('chat-messages').appendChild(_statusEl);   // keeps it last
-  scrollChat();
-}
-function clearStatus() {
-  if (_statusEl) { _statusEl.remove(); _statusEl = null; }
 }
 
 let _progressEl = null;
@@ -1158,7 +1146,7 @@ api('GET', '/conversations').then(convs => {
       if (hist.chat?.length) {
         const msgs = document.getElementById('chat-messages');
         msgs.innerHTML = '';
-        hist.chat.forEach(m => appendChatMsg(m.role, m.content));
+        hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
       }
     }).catch(() => {});
 }).catch(() => {});

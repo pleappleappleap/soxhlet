@@ -106,7 +106,7 @@ public class ConversationAgent implements Runnable {
 
     private void processUserMessage(String text) {
         try {
-            mgr.chatBroadcast.sendStatus(conversationId, "Working on it…");
+            announce("Working on it…");
             List<ObjectNode> messages = buildConversation(conversationId);
 
             // First turn + no explicit style -> append a mandatory reminder to the system message
@@ -383,7 +383,7 @@ public class ConversationAgent implements Runnable {
                     conversation.add(toolResult);
                     if ("submit_generation".equals(toolName)) stripImages(conversation);
                     if (pendingImageMessage != null) {
-                        mgr.chatBroadcast.sendStatus(conversationId, "Looking at the image…");
+                        announce("Looking at the image…");
                         stripImages(conversation);
                         conversation.add(pendingImageMessage);
                         pendingImageMessage = null;
@@ -582,6 +582,12 @@ public class ConversationAgent implements Runnable {
 
     // -- Tool execution ---------------------------------------------------------
 
+    /** Tell the user what the agent is doing, as an ordinary agent message kept in the history. */
+    private void announce(String text) {
+        mgr.chatBroadcast.sendAgentMessage(conversationId, text);
+        saveChatMessage(workflowState != null ? workflowState.get("workflow_id") : null, "assistant", text);
+    }
+
     /** One-line description of a tool call for the user, or null when it needs none. */
     private String statusFor(String toolName, String argsJson) {
         JsonNode args;
@@ -604,7 +610,7 @@ public class ConversationAgent implements Runnable {
         log.info("Tool call [" + conversationId.substring(0, 8) + "]: " + toolName
                 + (argsJson.length() > 2 ? " " + argsJson.substring(0, Math.min(120, argsJson.length())) : ""));
         String status = statusFor(toolName, argsJson);
-        if (status != null) mgr.chatBroadcast.sendStatus(conversationId, status);
+        if (status != null) announce(status);
         return switch (toolName) {
             case "record_assessment"  -> executeRecordAssessment(argsJson);
             case "get_available_models" -> executeGetAvailableModels();
