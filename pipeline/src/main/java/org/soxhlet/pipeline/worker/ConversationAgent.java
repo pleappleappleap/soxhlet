@@ -540,9 +540,10 @@ public class ConversationAgent implements Runnable {
         tools.add(buildTool("record_assessment",
                 "Record your own assessment of the image you were just shown, judged against the " +
                 "intent behind the request. Call this once per image, after looking at it and before " +
-                "you accept, give up, or submit a revised generation. Scores are numbers from 0 to 10.",
+                "you accept, give up, or submit a revised generation. Scores are numbers from 0 to 10. " +
+                "List every element of the intent that is missing or wrong in issues; use \"none\" only after checking each one.",
                 Map.of("image_uuid",               "The image_uuid you are assessing",
-                       "intent_adherence",         "0-10: how well the image matches what was asked for",
+                       "intent_adherence",         "0-10: how well the image matches the intent. A marked deviation (wrong pose, setting, style, a missing element) is 0-3",
                        "photorealism",             "0-10: how photographic it looks (or how well it fits the requested style)",
                        "anatomical_coherence",     "0-10: correct anatomy, no extra or missing limbs or fingers",
                        "interaction_plausibility", "0-10: objects and figures interact plausibly",
