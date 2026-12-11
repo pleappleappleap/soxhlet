@@ -9,18 +9,25 @@ For architecture and design documentation see `ARCHITECTURE.pdf` (`make docs`).
 | Platform | Requirement | Minimum | Recommended |
 |----------|-------------|---------|-------------|
 | Apple Silicon (MPS) | Unified memory | 64 GB | 96 GB |
-| NVIDIA (CUDA) | GPU VRAM | 24 GB | 48 GB+ |
-| NVIDIA (CUDA) | System RAM | 32 GB | 64 GB |
-| AMD (ROCm) | GPU VRAM | 24 GB | 48 GB+ |
-| AMD (ROCm) | System RAM | 32 GB | 64 GB |
+| NVIDIA Blackwell | GPU VRAM | 48 GB | 96 GB+ |
+| NVIDIA Blackwell | System RAM | 32 GB | 64 GB |
+| AMD (ROCm), other NVIDIA | GPU VRAM | 24 GB | 48 GB+ |
+| AMD (ROCm), other NVIDIA | System RAM | 32 GB | 64 GB |
 | CPU only | System RAM | 64 GB | 128 GB+ |
 | All platforms | Free disk | 100 GB | 200 GB |
 
 CPU-only mode is supported but very slow.
 
-The disk figures cover loop mode. The strategic LLM is a far larger download
-(about 240 GB at bf16, per the notes in `config.yaml.default`), so allow for
-that if you plan to run strategic mode.
+The disk figures cover loop mode. The strategic LLM is a far larger download,
+and its size depends on the platform: about 240 GB at bf16 on macOS (per the
+notes in `config.yaml.default`), or about 75 GB for the 4-bit NVFP4 checkpoint
+that is the Linux default. Allow for that if you plan to run strategic mode.
+
+The NVIDIA figures assume a Blackwell GPU, which the Linux defaults target, and
+are estimates from model sizes rather than measurements. In loop mode the
+weights need about 40 GB of GPU memory (ComfyUI 7 to 14 GB, tactical LLM about
+21 GB, scorers 8 to 11 GB); the strategic LLM needs about 75 GB plus its
+key-value cache. See the Memory Budget section of `ARCHITECTURE.pdf`.
 
 ---
 
@@ -102,7 +109,7 @@ downloads are large; see the disk note in section 1.
 | Step | What it does |
 |------|-------------|
 | `make prereqs-system` | Python 3.11, yq, Java 21, HuggingFace CLI, K3s / Colima |
-| `make prereqs-python` | Root venv, scorers venv, ComfyUI venv, tactical-llm venv |
+| `make prereqs-python` | Root venv, scorers venv, ComfyUI venv, tactical-llm venv, and on Linux a vLLM venv |
 | `make config-default` | Creates `config.yaml` from defaults |
 | `make models` | The VLM scorer, tactical LLM, and strategic LLM, plus the SD 1.5 checkpoint (and SDXL if `models.sdxl` has a source) and any LoRAs listed in `config.yaml`. It also still downloads an AI-artifact detector that the pipeline no longer uses. |
 | `make comfyui-nodes` | ComfyUI custom nodes (inpaint and segment-anything) |
@@ -119,6 +126,15 @@ TeX is not installed by `make setup`. It is only needed to regenerate
 | macOS | `brew install --cask mactex` |
 | Linux | `sudo apt install texlive-full latexmk` (or equivalent) |
 | Windows | Install MiKTeX from https://miktex.org/download |
+
+### LLM serving on Linux
+
+On macOS the LLMs are MLX models served by `mlx_lm.server`. On Linux the
+default is a 4-bit NVFP4 checkpoint served by vLLM, which targets NVIDIA
+Blackwell GPUs. This default has not been run yet. For older NVIDIA, AMD, or
+CPU-only machines, set `tactical.model.linux.server` and
+`strategic.model.linux.server` to `llama_cpp` and use the GGUF entries shown in
+the comments in `config.yaml.default`. vLLM is not available on native Windows.
 
 ### Image generation checkpoint (ComfyUI)
 
@@ -221,8 +237,8 @@ The models behind the VLM, tactical LLM, and strategic LLM are also chosen in
 dependency order, blocking until each is healthy:
 
 1. Middleware (Artemis on 12008, PostgreSQL on 12007, SearXNG on 12010)
-2. ComfyUI (12006), the tactical LLM server (mlx_lm.server on 12001), and the
-   CLIP (12002) and VLM (12004) scorers
+2. ComfyUI (12006), the tactical LLM server (12001), and the CLIP (12002) and
+   VLM (12004) scorers
 3. Spring Boot pipeline (12000)
 
 Open the browser UI at `http://localhost:12000`.
