@@ -111,8 +111,10 @@ The pipeline is designed around three principles:
 
 \subsection{Hardware Requirements}
 
-The pipeline supports three GPU backends. Choose the row that matches your
-hardware:
+The pipeline supports several GPU backends. Choose the row that matches your
+hardware. The NVIDIA figures assume a Blackwell GPU, which is the configuration
+the Linux defaults target (see Section~\ref{sec:memory}). They are estimates
+from model sizes, not measurements.
 
 \begin{center}
 \begin{tabular}{llll}
@@ -122,10 +124,10 @@ hardware:
 Apple Silicon (MPS) & Chip            & M1 / M2 / M3       & M3 Ultra \\
                     & Unified memory  & 64\,GB             & 96\,GB \\
 \midrule
-NVIDIA (CUDA)       & GPU VRAM        & 24\,GB             & 48\,GB+ \\
+NVIDIA Blackwell   & GPU VRAM        & 48\,GB             & 96\,GB+ \\
                     & System RAM      & 32\,GB             & 64\,GB \\
 \midrule
-AMD (ROCm)          & GPU VRAM        & 24\,GB             & 48\,GB+ \\
+AMD (ROCm), other NVIDIA & GPU VRAM   & 24\,GB             & 48\,GB+ \\
                     & System RAM      & 32\,GB             & 64\,GB \\
 \midrule
 CPU only            & System RAM      & 64\,GB             & 128\,GB+ \\
@@ -136,18 +138,19 @@ All platforms       & Free disk       & 100\,GB            & 200\,GB \\
 \end{tabular}
 \end{center}
 
-The pipeline holds approximately 60\,GB of model weights in GPU memory
-simultaneously (ComfyUI + SD~1.5/SDXL/Flux $\approx$7--14\,GB; tactical LLM $\approx$22\,GB;
-scorers $\approx$8\,GB). The tactical LLM is a sparse MoE model
-(35B total, $\sim$3B active per forward pass); the strategic LLM is a larger
-MoE (122B total, $\sim$10B active). Both are served via \texttt{mlx\_lm.server}
-on macOS. The exact models are set in \texttt{config.yaml}.
-See Section~\ref{sec:memory} for the per-component breakdown.
+In loop mode the pipeline holds roughly 40\,GB of model weights in GPU memory
+at once (ComfyUI with an SD~1.5/SDXL/Flux checkpoint $\approx$7--14\,GB; tactical
+LLM $\approx$21--22\,GB; scorers $\approx$8--11\,GB). The tactical LLM is a sparse
+MoE model (35B total, $\sim$3B active per forward pass); the strategic LLM is a
+larger MoE (122B total, $\sim$10B active). The exact models are set in
+\texttt{config.yaml}. See Section~\ref{sec:memory} for the per-component
+breakdown on each platform.
 
 The disk figures in the table cover loop mode. The strategic LLM is a much
-larger download (about 240\,GB at bf16, per the notes in
-\texttt{config.yaml.default}), so allow for that if you plan to run strategic
-mode.
+larger download, and its size depends on the platform. On macOS the default is
+bf16 (about 240\,GB, per the notes in \texttt{config.yaml.default}). On Linux the
+default is a 4-bit NVFP4 checkpoint of about 75\,GB. Allow for that if you plan
+to run strategic mode.
 
 \subsection{Bootstrap Prerequisites}
 
@@ -256,7 +259,7 @@ The Artemis management console is available at \texttt{http://localhost:12009}
 
 \subsection{Python Environments}
 
-There are four separate virtual environments:
+There are four separate virtual environments, plus a fifth on Linux:
 
 \begin{itemize}
   \item \textbf{Root venv} (\texttt{venv/}): \texttt{pyyaml}, used by
@@ -270,9 +273,12 @@ There are four separate virtual environments:
   \item \textbf{Tactical-LLM venv} (\texttt{loop/tactical-llm/venv/}):
         development tools only: \texttt{ruff}, \texttt{pyright},
         \texttt{pytest}.
+  \item \textbf{vLLM venv} (\texttt{loop/vllm/venv/}, Linux only): vLLM, which
+        serves the LLMs there. It has its own environment because it pins its
+        own PyTorch.
 \end{itemize}
 
-Create all four with:
+Create them all with:
 
 \begin{lstlisting}[style=shell]
 make prereqs-python
@@ -305,19 +311,27 @@ Model selection is configured in \texttt{config.yaml} under \texttt{models.vlm}.
 
 \subsubsection{Tactical LLM}
 
-Sparse MoE (35B total, $\sim$3B active), served by \texttt{mlx\_lm.server}
-on macOS or \texttt{llama\_cpp.server} (GGUF) on Linux/Windows, on port 12001
-(OpenAI-compatible API). Model selection is configured in \texttt{config.yaml}
-under \texttt{tactical.model}. It must fit in memory alongside the rest of the
-Loop super-component. Thinking mode is controlled per request by a
+Sparse MoE (35B total, $\sim$3B active), on port 12001 (OpenAI-compatible
+API). On macOS it is an MLX 4-bit model served by \texttt{mlx\_lm.server}. On
+Linux the default is an NVFP4 checkpoint served by vLLM, which targets NVIDIA
+Blackwell GPUs. NVFP4 is a 4-bit floating-point format (about 4.5 bits per
+weight) that Blackwell tensor cores execute directly. The Linux default has not
+been run yet. Setting \texttt{tactical.model.linux.server} to \texttt{llama\_cpp}
+instead serves a GGUF file with \texttt{llama\_cpp.server}, which works on any
+hardware. Model selection is configured in \texttt{config.yaml} under
+\texttt{tactical.model}. It must fit in memory alongside the rest of the Loop
+super-component. Thinking mode is controlled per request by a
 \texttt{/think} or \texttt{/no\_think} suffix that the pipeline appends to the
 last user message; it is off by default.
 
 \subsubsection{Strategic LLM}
 
-Larger MoE (122B total, $\sim$10B active), full bf16 precision;
-\texttt{mlx\_lm.server} demand-pages inactive expert arrays from SSD. Served
-on port 12005. Model selection is configured in \texttt{config.yaml} under
+Larger MoE (122B total, $\sim$10B active), served on port 12005. On macOS it
+runs at full bf16 precision; \texttt{mlx\_lm.server} demand-pages inactive
+expert arrays from SSD. On Linux the default is an NVFP4 checkpoint of about
+75\,GB served by vLLM, which loads all of it into GPU memory and so needs a
+96\,GB-class GPU. The \texttt{llama\_cpp} fallback serves a GGUF file of similar
+size and can also keep MoE expert weights in system RAM. Model selection is configured in \texttt{config.yaml} under
 \texttt{strategic.model}. It runs only while the Loop super-component is
 stopped, so the full unified memory is available. \texttt{make models}
 downloads the configured model automatically.
@@ -424,8 +438,8 @@ Message broker    & ActiveMQ Artemis (AMQP~1.0)             & Native AMQP~1.0; K
 Operational state & PostgreSQL + pgvector (K3s)             & Relational + vector queries; Flyway migrations \\
 Image generation  & ComfyUI (any checkpoint)                & Workflow-based; SD~1.5/SDXL/Flux; LoRA injection \\
 Holistic scoring  & VLM scorer: mlx-vlm (macOS) / llama.cpp (Linux) & Fast local VLM; thinking always suppressed \\
-Tactical LLM      & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Sparse MoE; drives the conversation agent; thinking off by default \\
-Strategic LLM     & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Larger MoE; bf16; runs only while Loop is stopped \\
+Tactical LLM      & mlx\_lm.server (macOS) / vLLM or llama.cpp (Linux)  & Sparse MoE; drives the conversation agent; thinking off by default \\
+Strategic LLM     & mlx\_lm.server (macOS) / vLLM or llama.cpp (Linux)  & Larger MoE; runs only while Loop is stopped \\
 Web search        & SearXNG (K3s)                           & Self-hosted; backs the agent's \texttt{search\_web} tool \\
 Pipeline / UI     & Spring Boot + JMS + WebSocket           & All pipeline logic; REST + WebSocket UI \\
 Scorer sidecars   & Python (FastAPI + uvicorn)              & CLIP and VLM HTTP services; no broker dependency \\
@@ -557,7 +571,7 @@ emits a final JSON decision object.
   \node[component] (comfyui)   at (10.6,6.0) {ComfyUI};
   \node[component] (clip)      at (10.6,4.6) {clip\_scorer};
   \node[component] (vlm)       at (10.6,3.4) {vlm\_scorer};
-  \node[component] (llmserver) at (10.6,2.0) {mlx\_lm server};
+  \node[component] (llmserver) at (10.6,2.0) {LLM server};
   \node[component] (searx)     at (10.6,0.6) {SearXNG};
 
   % Store
@@ -1055,8 +1069,7 @@ Loop mode starts components in dependency order:
 
 \begin{enumerate}
   \item Middleware (Artemis on 12008, PostgreSQL on 12007, SearXNG on 12010).
-  \item ComfyUI (port 12006), the tactical LLM server (\texttt{mlx\_lm.server}
-        on port 12001), and the CLIP (12002) and VLM (12004) scorer sidecars
+  \item ComfyUI (port 12006), the tactical LLM server (port 12001), and the CLIP (12002) and VLM (12004) scorer sidecars
         are started, then the script waits for all of them to report healthy.
   \item The Spring Boot pipeline (port 12000).
 \end{enumerate}
@@ -1143,37 +1156,65 @@ The \texttt{\_AMQ\_ORIG\_ADDRESS} header records the source address.
 \label{sec:memory}
 % ============================================================
 
-The figures below reflect full-resident operation on Apple Silicon.
-The tactical and strategic LLMs are MoE models (configured in
-\texttt{config.yaml}). Only one of the two LLM servers runs at a time;
-Loop and Strategic are mutually exclusive.
+The figures below are for loop mode and are per platform. The tactical and
+strategic LLMs are MoE models (configured in \texttt{config.yaml}). Only one of
+the two LLM servers runs at a time; Loop and Strategic are mutually exclusive.
+
+On macOS, everything shares one pool of unified memory. On Linux, model weights
+must fit in GPU memory (VRAM), while the pipeline and the K3s middleware use
+system RAM. The Linux column assumes the defaults for an NVIDIA Blackwell GPU:
+NVFP4 checkpoints served by vLLM with an FP8 key-value cache. It is derived from
+model sizes and bit widths, not measured; no CUDA machine has run this yet.
 
 \begin{center}
-\begin{tabular}{lll}
+\small
+\begin{tabular}{@{}p{4.1cm}p{3.1cm}p{3.5cm}p{3.5cm}@{}}
 \toprule
-\textbf{Component} & \textbf{Role} & \textbf{Memory} \\
+\textbf{Component} & \textbf{Role} & \textbf{macOS (unified)} & \textbf{Linux Blackwell (VRAM)} \\
 \midrule
-ComfyUI + checkpoint     & Image generation                     & $\sim$7--14\,GB (model-dependent) \\
-clip\_scorer (Python)    & Prompt adherence + embedding         & $\sim$1.7\,GB \\
-vlm\_scorer (Python)     & Holistic image evaluation            & $\sim$6\,GB \\
-mlx\_lm server (tactical LLM) & Conversation agent              & $\sim$22\,GB (4.4-bit quantised) \\
-Spring Boot pipeline     & REST + WebSocket + JMS workers       & $\sim$200\,MB \\
-ActiveMQ Artemis (K3s)   & Message broker                       & $\sim$300\,MB \\
-PostgreSQL (K3s)         & Operational state                    & $\sim$200\,MB \\
-SearXNG (K3s)            & Web search                           & $\sim$200\,MB \\
-OS / system overhead     &                                      & $\sim$2\,GB \\
+ComfyUI + checkpoint     & Image generation                & $\sim$7--14\,GB     & $\sim$7--14\,GB \\
+clip\_scorer (Python)    & Prompt adherence, embedding     & $\sim$1.7\,GB       & $\sim$1.7\,GB \\
+vlm\_scorer (Python)     & Holistic image evaluation       & $\sim$6\,GB         & $\sim$9\,GB (Q8 GGUF) \\
+Tactical LLM             & Conversation agent              & $\sim$22\,GB (MLX 4-bit) & $\sim$21\,GB (NVFP4) \\
 \midrule
-\textbf{Total (Loop)}    &                                      & $\sim$40--47\,GB \\
+\textbf{GPU total (Loop)} &                                & $\sim$37--44\,GB    & $\sim$39--46\,GB \\
+\midrule
+Spring Boot pipeline     & REST, WebSocket, JMS            & $\sim$200\,MB       & system RAM \\
+Artemis, PostgreSQL, SearXNG (K3s) & Middleware            & $\sim$700\,MB       & system RAM \\
+OS / system overhead     &                                 & $\sim$2\,GB         & system RAM \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The mlx\_lm server (tactical) and the VLM scorer do not run simultaneously
-in the hot path (VLM scoring completes before tactical inference begins),
-but both remain resident in memory throughout the Loop session. During
-a Strategic session the tactical LLM server is replaced by the strategic
-LLM server (a larger MoE at bf16; expert weights are demand-paged from SSD, so
-the working set is bounded by available unified memory).
+The key-value cache for the tactical LLM comes on top of its weights. With an
+FP8 cache on Linux it is half the size of an FP16 cache, which is the main
+setting that lowers memory without changing the model.
+
+The tactical LLM and the VLM scorer do not run simultaneously in the hot path
+(VLM scoring completes before tactical inference begins), but both remain
+resident throughout the Loop session.
+
+\paragraph{Strategic mode.}
+The tactical LLM server is replaced by the strategic LLM server.
+\begin{itemize}
+  \item \textbf{macOS:} bf16 weights are about 240\,GB on disk. MLX demand-pages
+        inactive expert weights from SSD, so the working set is bounded by
+        available unified memory rather than by the file size.
+  \item \textbf{Linux Blackwell:} the NVFP4 checkpoint is about 75\,GB, and vLLM
+        loads all of it into VRAM, so the GPU needs 96\,GB or more once the key-value
+        cache is included. A GGUF at Q4\_K\_M is a similar size; with
+        \texttt{llama.cpp} the expert weights can instead stay in system RAM
+        while attention and shared layers sit on a smaller GPU, at a cost in speed.
+\end{itemize}
+
+\paragraph{Platform differences.}
+Both platforms store weights at about 4 bits, so a 4-bit model takes much the
+same space on either. The macOS figures are larger mainly because the macOS
+default for the strategic model is bf16 rather than a 4-bit format. The
+arithmetic also differs: MLX unpacks 4-bit weights and multiplies at 16-bit
+precision, while Blackwell tensor cores can run NVFP4 directly (on workstation
+parts, vLLM may fall back to a different kernel). That affects speed, not
+footprint.
 
 % ============================================================
 \section{Threshold Calibration}
