@@ -2,8 +2,9 @@
 # Tactical LLM component manager.
 #
 # macOS:          mlx_lm.server (MLX native, loads MLX model directory)
-# Linux:          vLLM (NVFP4, NVIDIA Blackwell; default) or llama_cpp.server
-#                 (GGUF, any hardware), chosen by linux.server in config.yaml
+# Linux:          llama-server from llama.cpp (GGUF; MoE experts in system RAM)
+#                 by default, or vLLM (NVFP4, NVIDIA Blackwell), chosen by
+#                 linux.server in config.yaml
 #
 # Both backends expose an OpenAI-compatible API.
 # Health check: GET /v1/models (neither server has a /health endpoint).
@@ -34,8 +35,8 @@ _resolve() {
     else
         LLM_NAME=$(yq '.tactical.model.linux.name' "$CFG" 2>/dev/null)
         : "${LLM_NAME:=}"
-        LLM_BACKEND=$(yq '.tactical.model.linux.server // "vllm"' "$CFG" 2>/dev/null)
-        : "${LLM_BACKEND:=vllm}"
+        LLM_BACKEND=$(yq '.tactical.model.linux.server // "llama_cpp"' "$CFG" 2>/dev/null)
+        : "${LLM_BACKEND:=llama_cpp}"
     fi
 
     LLM_MODEL="$LLM_DIR/$LLM_NAME"
@@ -76,12 +77,24 @@ _start() {
             echo "==> tactical_llm: GGUF model not found at $LLM_MODEL — run 'make models'" >&2
             return 1
         fi
-        component_start tactical_llm \
-            "$SVENV/bin/python" -m llama_cpp.server \
-            --model "$LLM_MODEL" \
-            --port "$LLM_PORT" \
-            --host 0.0.0.0 \
-            --n_ctx "$LLM_CTX"
+        LLAMA_SERVER=$(yq '.tactical.model.linux.server_bin // ""' "$CFG" 2>/dev/null)
+        [ -n "$LLAMA_SERVER" ] || LLAMA_SERVER=$(command -v llama-server)
+        if [ -z "$LLAMA_SERVER" ]; then
+            echo "==> tactical_llm: llama-server not found. Build llama.cpp (see INSTALL.md) or set tactical.model.linux.server_bin" >&2
+            return 1
+        fi
+        # All layers go to the GPU (-ngl 999), except the MoE expert weights, which
+        # stay in system RAM. --jinja enables the chat template that tool calling needs.
+        # Untested on CUDA.
+        LLM_MOE=$(yq '.tactical.model.linux.n_cpu_moe // "all"' "$CFG" 2>/dev/null)
+        : "${LLM_MOE:=all}"
+        set -- -m "$LLM_MODEL" --host 0.0.0.0 --port "$LLM_PORT" -c "$LLM_CTX" -ngl 999 --jinja
+        if [ "$LLM_MOE" = "all" ]; then
+            set -- "$@" --cpu-moe
+        else
+            set -- "$@" --n-cpu-moe "$LLM_MOE"
+        fi
+        component_start tactical_llm "$LLAMA_SERVER" "$@"
     fi
 }
 
