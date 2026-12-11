@@ -12,7 +12,7 @@ scores and decides whether to accept it or try again.
 | `pipeline` | Java / Spring Boot | Browser UI backend; drives ComfyUI; calls the scorer sidecars; hosts the conversation agents |
 | `clip_scorer.py` | Python (FastAPI) | CLIP semantic similarity and image embeddings; exposes `/score` and `/embed_text` |
 | `vlm_scorer.py` | Python (FastAPI) | VLM holistic evaluation; `/score`, plus `/analyze` for the agent's `analyze_image` tool |
-| tactical LLM server | mlx_lm (macOS), vLLM or llama.cpp (Linux) | Backs the conversation agent; port 12001 |
+| tactical LLM server | mlx_lm (macOS), llama.cpp or vLLM (Linux) | Backs the conversation agent; port 12001 |
 
 ## Starting the Loop
 

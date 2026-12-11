@@ -65,7 +65,8 @@ Full step-by-step instructions are in **`INSTALL.md`**. The summary:
    and the `hf` CLI. `make prereqs-system` installs these.
 3. **Python venvs**: root (config utilities), scorers (PyTorch, mlx-vlm/llama-cpp,
    FastAPI, transformers), ComfyUI, and tactical-llm (ruff, pyright, pytest),
-   plus a vLLM venv on Linux. `make prereqs-python` creates them.
+   `make prereqs-python` creates them. An optional vLLM venv (`make prereqs-vllm`) is for
+   NVFP4 serving on NVIDIA Blackwell.
 4. **Models**: `make models` downloads the VLM, the tactical and strategic LLMs, and
    the SD 1.5 checkpoint, using the choices in `config.yaml`. Other generation
    checkpoints (SDXL, Flux) are placed in ComfyUI manually.
@@ -116,8 +117,8 @@ gallery updates in real time as images are generated and scored.
 | `pipeline` | Java / Spring Boot | REST + WebSocket UI backend; drives ComfyUI; calls the scorer sidecars; hosts the per-conversation LLM agents |
 | `clip_scorer.py` | Python / FastAPI | CLIP semantic similarity and image embeddings; `/score` + `/embed_text` |
 | `vlm_scorer.py` | Python / FastAPI | Vision-language holistic image evaluation; `/score` + `/analyze` |
-| tactical LLM server | mlx_lm (macOS), vLLM or llama.cpp (Linux) | Backs the conversation agent; port 12001 |
-| strategic LLM server | mlx_lm (macOS), vLLM or llama.cpp (Linux) | Strategic mode; port 12005 |
+| tactical LLM server | mlx_lm (macOS), llama.cpp or vLLM (Linux) | Backs the conversation agent; port 12001 |
+| strategic LLM server | mlx_lm (macOS), llama.cpp or vLLM (Linux) | Strategic mode; port 12005 |
 
 The models behind the VLM and the two LLMs are chosen in `config.yaml`.
 
