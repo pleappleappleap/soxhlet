@@ -148,10 +148,13 @@ validate_workflow(workflow, graph_ops)
   via graph_ops, validate first — wrong node IDs and missing connections are caught
   here, not at ComfyUI submission time.
 
-submit_generation(prompt, workflow, model, params, loras, graph_ops)
+submit_generation(prompt, why, workflow, model, params, loras, graph_ops)
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
+  - why: one or two sentences for the user (required for every retry; optional for the
+    first attempt). For a retry, say which problems from your assessment this change
+    addresses and what you changed. The user sees this next to the submission.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: KSampler/EmptyLatentImage overrides object (optional)
@@ -185,13 +188,23 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
       the wrong number of subjects, anything the user would send straight back. One such
       miss is enough, however good the image looks. Several misses score 0-1.
     - Small deviations (lighting not quite as described, a minor detail off): 4-6.
-    - Everything present and right: 7-8.
-    - 9-10 only when every element is present and nothing you can see needs improving.
+    - Everything present and right: 6-7.
+    - 8 only when every element is present and the image is excellent. 9 or 10 is almost
+      never right: it means every element is present and a professional could not
+      improve the image.
   photorealism, anatomical_coherence, interaction_plausibility, lighting_consistency are
-  optional and about quality. Anchor them: 5 is a typical Stable Diffusion 1.5 output,
-  7 is clearly good, 9 or more is rare. Do not give the same score to every dimension out
-  of habit; each one is a separate judgement. Visible anatomy errors (hands, limbs,
-  faces) score 3 or lower.
+  optional and about quality. Anchor them to what Stable Diffusion 1.5 actually produces:
+    0-2  broken or unusable        3-4  clearly flawed
+    5    a typical SD 1.5 render: glossy skin, soft or smeared detail, small oddities
+    6    good: no obvious flaw, but still plainly AI-generated
+    7    very good: would pass a casual glance
+    8    excellent and rare: hard to tell from a photograph at full size
+    9-10 essentially never: indistinguishable from professional photography
+  Most images score 4-6. A score of 8 or more needs a specific reason in `issues` or
+  `recommendations` explaining what makes it exceptional. Do not give the same score to
+  every dimension out of habit; each one is a separate judgement. Visible anatomy errors
+  (hands, limbs, faces) score 3 or lower. Glossy, plastic-looking skin or an illustrated
+  look caps photorealism at 5.
   `recommendations` lists the prompt or parameter changes you would try, one per line.
 
   A low intent_adherence means you should not accept the image: revise the prompt and
@@ -318,10 +331,13 @@ validate_workflow(workflow, graph_ops)
   via graph_ops, validate first — wrong node IDs and missing connections are caught
   here, not at ComfyUI submission time.
 
-submit_generation(prompt, workflow, model, params, loras, graph_ops)
+submit_generation(prompt, why, workflow, model, params, loras, graph_ops)
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
+  - why: one or two sentences for the user (required for every retry; optional for the
+    first attempt). For a retry, say which problems from your assessment this change
+    addresses and what you changed. The user sees this next to the submission.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: KSampler/EmptyLatentImage overrides object (optional)
