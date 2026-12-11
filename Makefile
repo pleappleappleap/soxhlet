@@ -6,7 +6,7 @@ ifeq ($(OS),Windows_NT)
   endif
 endif
 
-.PHONY: all lint typecheck test build format docs clean distclean config-default menuconfig \
+.PHONY: all lint typecheck test build format docs clean distclean distclean-stop config-default menuconfig \
         prereqs prereqs-system prereqs-python prereqs-vllm models models-pick setup \
         k8s-install middleware-apply comfyui-nodes targets check-docs
 
@@ -72,7 +72,7 @@ docs:
 
 clean:
 	@echo "==> Stopping loop components (if running)..."
-	@./loop.sh stop 2>/dev/null || true
+	@./soxhlet.sh stop || true
 	@echo "==> Removing build artifacts and caches..."
 	latexmk -C ARCHITECTURE.tex
 	rm -f *.aux *.log *.out *.toc *.fls *.fdb_latexmk
@@ -97,7 +97,12 @@ MODEL_DIRS := $(shell grep -E '^loop/scorers/models/|^strategic-llm/models' .git
 # require the git CLI. The only hardcoded exclusions protect user-placed data
 # that cannot be re-downloaded (SDXL checkpoints, custom workflows).
 # After distclean, restore with: make setup
-distclean: clean
+distclean-stop:
+	@echo "==> Stopping everything, middleware included, before wiping its data..."
+	@./soxhlet.sh stop --all || true
+
+# distclean-stop runs first: clean deletes /tmp/ai-loop, which holds the pidfiles.
+distclean: distclean-stop clean
 	@echo "==> Removing Python virtual environments..."
 	rm -rf venv loop/scorers/venv loop/tactical-llm/venv
 	@echo "==> Removing auto-downloaded model files (preserving .gitkeep sentinels)..."
@@ -119,13 +124,15 @@ distclean: clean
 	@for f in /tmp/ai-loop/pf-postgres.pid /tmp/ai-loop/pf-artemis.pid /tmp/ai-loop/pf-searxng.pid; do \
 	  [ -f "$$f" ] && kill "$$(cat $$f)" 2>/dev/null; rm -f "$$f" 2>/dev/null || true; \
 	done
-	@if command -v kubectl >/dev/null 2>&1; then \
-	  kubectl delete namespace pipeline --ignore-not-found 2>/dev/null && \
-	    echo "    namespace/pipeline deleted." || true; \
-	  kubectl delete pv soxhlet-postgres-data soxhlet-artemis-data \
-	    --ignore-not-found 2>/dev/null || true; \
-	else \
+	@if ! command -v kubectl >/dev/null 2>&1; then \
 	  echo "    kubectl not found — skipping namespace and PV teardown."; \
+	elif ! kubectl get namespace default >/dev/null 2>&1; then \
+	  echo "WARNING: the Kubernetes cluster is not running, so its pods and volumes were NOT removed."; \
+	  echo "         Stale pods will remain. After 'make setup', run './soxhlet.sh repair artemis' if Artemis will not start."; \
+	else \
+	  kubectl delete namespace pipeline --ignore-not-found --wait=true && \
+	    echo "    namespace/pipeline deleted."; \
+	  kubectl delete pv soxhlet-postgres-data soxhlet-artemis-data --ignore-not-found; \
 	fi
 	@echo "==> Removing persistent data (postgres + artemis)..."
 	rm -rf middleware/data
