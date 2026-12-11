@@ -59,8 +59,9 @@ models/
 +-- vlm/                  macOS: a safetensors snapshot, loaded by mlx-vlm
 |                         Linux: a GGUF file plus its mmproj file
 +-- tactical/             macOS: an MLX model directory, served by mlx_lm.server
-|                         Linux: a GGUF file, served by llama_cpp.server
+|                         Linux: an NVFP4 directory served by vLLM, or (with
+|                                linux.server: llama_cpp) a GGUF file
 +-- strategic/            macOS: bf16 safetensors, served by mlx_lm.server
-|                         Linux: a GGUF file, served by llama_cpp.server
+|                         Linux: as for tactical/
 \-- artifact-detector/    unused (see above)
 ```

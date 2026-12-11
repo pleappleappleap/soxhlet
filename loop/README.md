@@ -12,7 +12,7 @@ scores and decides whether to accept it or try again.
 | `pipeline` | Java / Spring Boot | Browser UI backend; drives ComfyUI; calls the scorer sidecars; hosts the conversation agents |
 | `clip_scorer.py` | Python (FastAPI) | CLIP semantic similarity and image embeddings; exposes `/score` and `/embed_text` |
 | `vlm_scorer.py` | Python (FastAPI) | VLM holistic evaluation; `/score`, plus `/analyze` for the agent's `analyze_image` tool |
-| tactical LLM server | Python (mlx_lm / llama_cpp) | Backs the conversation agent; port 12001 |
+| tactical LLM server | mlx_lm (macOS), vLLM or llama.cpp (Linux) | Backs the conversation agent; port 12001 |
 
 ## Starting the Loop
 
@@ -25,7 +25,7 @@ Use the top-level manager:
 This starts middleware if needed, then calls `loop/loop.sh`, which starts the
 components in dependency order:
 1. Middleware: Artemis, PostgreSQL, and SearXNG (K3s via `middleware.sh`); port-forwards to 12007, 12008/12009, and 12010
-2. ComfyUI (port 12006), the tactical LLM server (mlx_lm.server on port 12001), and the CLIP (12002) and VLM (12004) scorers; `loop.sh` waits until all are healthy
+2. ComfyUI (port 12006), the tactical LLM server (port 12001), and the CLIP (12002) and VLM (12004) scorers; `loop.sh` waits until all are healthy
 3. Spring Boot pipeline (port 12000)
 
 `loop.sh` also forks a background monitor that starts strategic mode if the
