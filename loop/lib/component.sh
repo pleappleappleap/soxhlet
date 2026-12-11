@@ -25,6 +25,24 @@ _yq_resolve() {
     echo "${val:-}"
 }
 
+# Print one health-table row. A component that is not running shows "stopped"
+# and is not a failure; a running component must pass its health check.
+# Usage: component_health_row NAME URL [MATCH]   (returns 1 if running but unhealthy)
+component_health_row() {
+    local name="$1" url="$2" match="${3:-}" pid
+    pid=$(cat "$PIDDIR/$name.pid" 2>/dev/null)
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        printf "│ %-22s │ %-25s │\n" "$name" "stopped"
+        return 0
+    fi
+    if component_check_healthy "$url" "$match"; then
+        printf "│ %-22s │ %-25s │\n" "$name" "healthy"
+    else
+        printf "│ %-22s │ %-25s │\n" "$name" "not ready"
+        return 1
+    fi
+}
+
 component_status() {
     local name="$1" pid pid_file="$PIDDIR/$1.pid"
     if [ ! -f "$pid_file" ]; then

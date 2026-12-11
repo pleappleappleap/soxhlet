@@ -250,21 +250,11 @@ _status() {
 
 _health_rows() {
     local ok=0
-    component_check_healthy "${_COMFYUI_URL}/system_stats" \
-        && printf "│ %-22s │ %-25s │\n" "comfyui" "healthy" \
-        || { printf "│ %-22s │ %-25s │\n" "comfyui" "not ready"; ok=1; }
-    component_check_healthy "${_LLM_BASE}/v1/models" \
-        && printf "│ %-22s │ %-25s │\n" "tactical_llm" "healthy" \
-        || { printf "│ %-22s │ %-25s │\n" "tactical_llm" "not ready"; ok=1; }
-    component_check_healthy "http://localhost:${_CLIP_PORT}/health" \
-        && printf "│ %-22s │ %-25s │\n" "clip_scorer" "healthy" \
-        || { printf "│ %-22s │ %-25s │\n" "clip_scorer" "not ready"; ok=1; }
-    component_check_healthy "http://localhost:${_VLM_PORT}/health" \
-        && printf "│ %-22s │ %-25s │\n" "vlm_scorer" "healthy" \
-        || { printf "│ %-22s │ %-25s │\n" "vlm_scorer" "not ready"; ok=1; }
-    component_check_healthy "$_PIPELINE_HEALTH" '"UP"' \
-        && printf "│ %-22s │ %-25s │\n" "pipeline" "healthy" \
-        || { printf "│ %-22s │ %-25s │\n" "pipeline" "not ready"; ok=1; }
+    component_health_row comfyui      "${_COMFYUI_URL}/system_stats"            || ok=1
+    component_health_row tactical_llm "${_LLM_BASE}/v1/models"                  || ok=1
+    component_health_row clip_scorer  "http://localhost:${_CLIP_PORT}/health"   || ok=1
+    component_health_row vlm_scorer   "http://localhost:${_VLM_PORT}/health"    || ok=1
+    component_health_row pipeline     "$_PIPELINE_HEALTH" '"UP"'                || ok=1
     return $ok
 }
 
