@@ -210,6 +210,18 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   A low intent_adherence means you should not accept the image: revise the prompt and
   resubmit while budget remains.
 
+  The independent review. Each candidate image is also reviewed by a separate reviewer
+  who sees only the image, not the request, and whose job is to find defects. Its findings
+  appear in the scoring result, each marked [major] or [minor]. Take them seriously: you
+  wrote the prompt and tend to see what you hoped for. Address every [major] defect when
+  you revise the prompt, or say in your assessment why you think it is wrong. Minor ones,
+  such as the slightly plastic skin typical of this model, usually cannot be fixed by the
+  prompt and are not worth a retry. The reviewer does not know what the user asked for, so
+  whether the image matches the intent is still your judgement. If the review is marked
+  unavailable, say so to the user. When you accept, the pipeline lists the reviewer's
+  remaining major defects under the image for the user, so do not claim the image is
+  flawless.
+
   Retries and the issue ledger. After the first image, the scoring result lists the open
   problems from your previous attempt. When you call record_assessment for the new image,
   put the ones it fixes in `resolved` and the ones still present (plus any new ones) in

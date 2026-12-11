@@ -34,6 +34,8 @@ public class ConversationAgent implements Runnable {
 
     private static final Logger log = Logger.getLogger(ConversationAgent.class.getName());
     private static final int SAFETY_LIMIT = 50;
+    /** How long wait_for_result waits for the independent review before reporting it missing. */
+    private static final int CRITIC_WAIT_S = 180;
     private static final Set<String> VALID_DECISIONS = Set.of("accept", "await_input", "give_up", "escalate");
 
     final String conversationId;
@@ -156,7 +158,8 @@ public class ConversationAgent implements Runnable {
                     && ("accept".equals(action) || "give_up".equals(action) || "await_input".equals(action))) {
                 try {
                     UUID.fromString(shownImage);   // goes into markdown: must be a plain UUID
-                    message = message + "\n\n[![](/image/" + shownImage + ")](/image/" + shownImage + ")";
+                    message = message + "\n\n[![](/image/" + shownImage + ")](/image/" + shownImage + ")"
+                            + remainingDefects(shownImage);
                 } catch (IllegalArgumentException e) {
                     log.warning("Decision carried a malformed image_uuid '" + shownImage + "'; not shown");
                 }
@@ -647,6 +650,52 @@ public class ConversationAgent implements Runnable {
 
     // -- Tool execution ---------------------------------------------------------
 
+    /** The reviewer's major defects for an image, as a note under it for the user. Empty if none or no review. */
+    private String remainingDefects(String imageUuid) {
+        try {
+            List<String> json = mgr.jdbc.queryForList(
+                    "SELECT critic::text FROM images WHERE image_uuid = :id AND critic IS NOT NULL",
+                    Map.of("id", UUID.fromString(imageUuid)), String.class);
+            if (json.isEmpty()) return "";
+            StringBuilder s = new StringBuilder();
+            for (JsonNode d : mgr.mapper.readTree(json.get(0)).path("defects"))
+                if ("major".equals(d.path("severity").asText())) s.append("\n- ").append(d.path("text").asText());
+            return s.length() == 0 ? "" : "\n\n**Independent review found:**" + s;
+        } catch (Exception e) {
+            log.severe("Could not read the review of " + imageUuid + ": " + e);
+            return "\n\n(The independent review of this image could not be read.)";
+        }
+    }
+
+    /** The independent review as the agent reads it. A failed or missing review is stated, not hidden. */
+    private String reviewSection(Map<String, Object> row) {
+        if (!"candidate".equals(row.get("verdict"))) return "";
+        if (row.get("critic_error") != null) {
+            return "\n[REVIEW UNAVAILABLE] The independent review failed: " + row.get("critic_error")
+                    + "\nYou have only your own view of this image. Say so to the user if it matters.\n";
+        }
+        if (row.get("critic") == null) {
+            return "\n[REVIEW UNAVAILABLE] The independent review did not finish in time. "
+                    + "You have only your own view of this image.\n";
+        }
+        try {
+            JsonNode c = mgr.mapper.readTree(row.get("critic").toString());
+            StringBuilder s = new StringBuilder("\nIndependent review (a separate reviewer who saw only the image, "
+                    + "not the request):\n");
+            for (JsonNode d : c.path("defects"))
+                s.append("  - [").append(d.path("severity").asText()).append("] ").append(d.path("text").asText()).append("\n");
+            if (c.path("defects").isEmpty()) s.append("  (no defects found)\n");
+            for (JsonNode p : c.path("previous"))
+                s.append("  previous defect ").append(p.path("status").asText()).append(": ")
+                 .append(p.path("text").asText()).append("\n");
+            s.append("Address every [major] defect in your next prompt, or say in your assessment why you think "
+                    + "it is wrong. Minor ones usually cannot be fixed by the prompt.\n");
+            return s.toString();
+        } catch (Exception e) {
+            return "\n[REVIEW UNAVAILABLE] The stored review could not be read: " + e.getMessage() + "\n";
+        }
+    }
+
     private static List<String> openIssues(java.sql.Array arr) throws java.sql.SQLException {
         List<String> out = new ArrayList<>();
         if (arr == null) return out;
@@ -660,7 +709,7 @@ public class ConversationAgent implements Runnable {
     /** The images of the current request (since the user's last own message), oldest first. */
     private List<RetryGuard.Attempt> loadAttempts() {
         List<Map<String, Object>> rows = mgr.jdbc.queryForList(
-                "SELECT image_uuid, agent_scores, agent_issues, agent_resolved, " +
+                "SELECT image_uuid, agent_scores, agent_issues, agent_resolved, critic::text AS critic, " +
                 "       1 - (embedding::vector <=> lag(embedding) OVER (ORDER BY created_at)::vector) AS sim " +
                 "FROM images WHERE conversation_id = :c AND created_at > COALESCE(" +
                 "  (SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
@@ -675,11 +724,22 @@ public class ConversationAgent implements Runnable {
                     intent = mgr.mapper.readTree(r.get("agent_scores").toString())
                             .path("intent_adherence").asDouble(Double.NaN);
                 if (intent != null && intent.isNaN()) intent = null;
+                // Open problems are the agent's own plus the reviewer's major defects; progress is the
+                // reviewer's "fixed" verdicts or the agent's own claim.
+                List<String> open = openIssues((java.sql.Array) r.get("agent_issues"));
+                boolean resolved = !openIssues((java.sql.Array) r.get("agent_resolved")).isEmpty();
+                if (r.get("critic") != null) {
+                    JsonNode c = mgr.mapper.readTree(r.get("critic").toString());
+                    for (JsonNode d : c.path("defects"))
+                        if ("major".equals(d.path("severity").asText())) open.add(d.path("text").asText());
+                    for (JsonNode p : c.path("previous"))
+                        if ("fixed".equals(p.path("status").asText())) resolved = true;
+                }
                 attempts.add(new RetryGuard.Attempt(
                         r.get("image_uuid").toString(),
                         r.get("agent_scores") != null,
-                        openIssues((java.sql.Array) r.get("agent_issues")),
-                        !openIssues((java.sql.Array) r.get("agent_resolved")).isEmpty(),
+                        open,
+                        resolved,
                         r.get("sim") == null ? null : ((Number) r.get("sim")).doubleValue(),
                         intent));
             } catch (Exception e) {
@@ -1510,12 +1570,21 @@ public class ConversationAgent implements Runnable {
                 // Scoring is complete once the images row exists
                 List<Map<String, Object>> rows = mgr.jdbc.queryForList(
                     "SELECT image_path, verdict, rejection_reason, clip_score, " +
-                    "       north_star_similarity, prompt, session_uuid " +
+                    "       north_star_similarity, prompt, session_uuid, critic::text AS critic, critic_error, " +
+                    "       extract(epoch FROM now() - created_at) AS age_s " +
                     "FROM images WHERE image_uuid = :id",
                     Map.of("id", UUID.fromString(imageUuid)));
 
                 if (!rows.isEmpty()) {
-                    return buildWaitForResultResponse(imageUuid, rows.get(0));
+                    Map<String, Object> row = rows.get(0);
+                    boolean reviewPending = "candidate".equals(row.get("verdict")) && row.get("critic") == null
+                            && row.get("critic_error") == null;
+                    double ageS = row.get("age_s") == null ? 0 : ((Number) row.get("age_s")).doubleValue();
+                    if (reviewPending && ageS < CRITIC_WAIT_S) {
+                        Thread.sleep(2_000);   // the independent review is still running
+                        continue;
+                    }
+                    return buildWaitForResultResponse(imageUuid, row);
                 }
 
                 // Check if still in pipeline
@@ -1574,6 +1643,8 @@ public class ConversationAgent implements Runnable {
                             budget.maxInpaints() - budget.inpaintsUsed()));
                 } catch (Exception ignored) {}
             }
+
+            sb.append(reviewSection(row));
 
             List<RetryGuard.Attempt> attempts = loadAttempts();
             int at = -1;
