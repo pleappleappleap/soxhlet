@@ -34,6 +34,7 @@ public class ConversationAgent implements Runnable {
 
     private static final Logger log = Logger.getLogger(ConversationAgent.class.getName());
     private static final int SAFETY_LIMIT = 50;
+    private static final Set<String> VALID_DECISIONS = Set.of("accept", "await_input", "give_up", "escalate");
 
     final String conversationId;
     private final ConversationAgentManager mgr;
@@ -408,6 +409,22 @@ public class ConversationAgent implements Runnable {
                                     + "Do not announce tool calls — call the tool directly now."));
                     continue;
                 }
+                // An unknown or missing decision value used to fall through and silently end the
+                // turn. Hand it back to the agent as an error so it can correct itself.
+                String decisionName = parsed.path("decision").asText("");
+                if (!lastChance && !VALID_DECISIONS.contains(decisionName)) {
+                    log.warning("Invalid decision '" + decisionName + "' [" + conversationId.substring(0, 8)
+                            + "] raw=" + raw.substring(0, Math.min(400, raw.length())));
+                    conversation.add(mgr.mapper.createObjectNode()
+                            .put("role", "user")
+                            .put("content", "Your reply was not valid: the decision '" + decisionName + "' is not one of "
+                                    + VALID_DECISIONS + ". To generate an image, call the submit_generation tool "
+                                    + "(then wait_for_result); do not name it as a decision. "
+                                    + "Call a tool, or reply with one valid decision."));
+                    continue;
+                }
+                log.info("Decision [" + conversationId.substring(0, 8) + "]: "
+                        + raw.substring(0, Math.min(300, raw.length())).replace('\n', ' '));
                 return parsed;
             }
 
