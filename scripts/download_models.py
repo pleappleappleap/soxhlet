@@ -184,6 +184,14 @@ def _download_vlm() -> None:
             _resolve_source(mmproj_source, local_dir, mmproj_filename)
 
 
+def _linux_dest(local_dir: str, name: str, linux_cfg: dict) -> str:
+    """vLLM serves a model directory, so its snapshot goes in <dir>/<name>.
+    llama.cpp serves a single GGUF file, which goes directly in <dir>."""
+    if linux_cfg.get("server", "vllm") == "vllm":
+        return str(Path(local_dir) / name)
+    return local_dir
+
+
 def _download_tactical() -> None:
     tac = _cfg.tactical.get("model", {})
     local_dir = tac.get("dir", "")
@@ -200,10 +208,10 @@ def _download_tactical() -> None:
         name = linux.get("name", "")
         source = linux.get("source", "")
         if not name or not source:
-            print("==> Tactical LLM (Linux/llama.cpp): tactical.model.linux.name/source not configured — skipping.")
+            print("==> Tactical LLM (Linux): tactical.model.linux.name/source not configured — skipping.")
             return
-        print(f"==> Tactical LLM (Linux/llama.cpp): {name}")
-        _resolve_source(source, local_dir, name)
+        print(f"==> Tactical LLM (Linux/{linux.get('server', 'vllm')}): {name}")
+        _resolve_source(source, _linux_dest(local_dir, name, linux), name)
 
 
 def _download_strategic() -> None:
@@ -222,10 +230,10 @@ def _download_strategic() -> None:
         name = linux.get("name", "")
         source = linux.get("source", "")
         if not name or not source:
-            print("==> Strategic LLM (Linux/llama.cpp): strategic.model.linux.name/source not configured — skipping.")
+            print("==> Strategic LLM (Linux): strategic.model.linux.name/source not configured — skipping.")
             return
-        print(f"==> Strategic LLM (Linux/llama.cpp): {name}")
-        _resolve_source(source, local_dir, name)
+        print(f"==> Strategic LLM (Linux/{linux.get('server', 'vllm')}): {name}")
+        _resolve_source(source, _linux_dest(local_dir, name, linux), name)
 
 
 def _download_checkpoints() -> None:
