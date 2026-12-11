@@ -176,10 +176,10 @@ sudo dnf install git make
 \subsubsection{Windows}
 
 \begin{enumerate}
-  \item \textbf{Git Bash} --- \url{https://git-scm.com/downloads}. Provides
+  \item \textbf{Git Bash}: \url{https://git-scm.com/downloads}. Provides
     bash, git, make, curl, and wget. Run all \texttt{make} commands from Git
     Bash, not CMD or PowerShell.
-  \item \textbf{winget} --- ships with Windows~11. On Windows~10, install the
+  \item \textbf{winget}: ships with Windows~11. On Windows~10, install the
     App Installer from the Microsoft Store.
 \end{enumerate}
 
@@ -203,7 +203,7 @@ platform.
 \toprule
 \textbf{Tool} & \textbf{macOS} & \textbf{Linux} & \textbf{Notes} \\
 \midrule
-wget              & ---        & \checkmark & macOS uses curl (system native) \\
+wget              & n/a        & \checkmark & macOS uses curl (system native) \\
 Python 3.11       & \checkmark & \checkmark & via Homebrew / distro packages \\
 yq                & \checkmark & \checkmark & YAML query tool for shell scripts \\
 K3s               & \checkmark & \checkmark & Hosts Artemis, PostgreSQL, and SearXNG; on macOS provided by Colima \\
@@ -214,7 +214,7 @@ HuggingFace CLI   & \checkmark & \checkmark & \texttt{hf} command, for model dow
 \end{tabular}
 \end{center}
 
-\LaTeX{} is \emph{not} installed automatically --- it is only needed to
+\LaTeX{} is \emph{not} installed automatically; it is only needed to
 regenerate this document (\texttt{make docs}).
 
 \subsection{ActiveMQ Artemis, PostgreSQL, and SearXNG (K3s)}
@@ -254,7 +254,7 @@ The Artemis management console is available at \texttt{http://localhost:12009}
 There are four separate virtual environments:
 
 \begin{itemize}
-  \item \textbf{Root venv} (\texttt{venv/}): \texttt{pyyaml} --- used by
+  \item \textbf{Root venv} (\texttt{venv/}): \texttt{pyyaml}, used by
         config utilities and \texttt{model\_picker.py}.
   \item \textbf{Scorers venv} (\texttt{loop/scorers/venv/}): PyTorch,
         FastAPI, uvicorn, httpx, transformers; plus \texttt{mlx-vlm} and
@@ -263,7 +263,7 @@ There are four separate virtual environments:
   \item \textbf{ComfyUI venv} (\texttt{loop/ComfyUI/venv/}): ComfyUI
         runtime and custom node dependencies.
   \item \textbf{Tactical-LLM venv} (\texttt{loop/tactical-llm/venv/}):
-        development tools only --- \texttt{ruff}, \texttt{pyright},
+        development tools only: \texttt{ruff}, \texttt{pyright},
         \texttt{pytest}.
 \end{itemize}
 
@@ -425,7 +425,7 @@ against the pipeline sources.
 Message broker    & ActiveMQ Artemis (AMQP~1.0)             & Native AMQP~1.0; K3s deployment \\
 Operational state & PostgreSQL + pgvector (K3s)             & Relational + vector queries; Flyway migrations \\
 Image generation  & ComfyUI (any checkpoint)                & Workflow-based; SD~1.5/SDXL/Flux; LoRA injection \\
-Holistic scoring  & VLM scorer --- mlx-vlm (macOS) / llama.cpp (Linux) & Fast local VLM; thinking always suppressed \\
+Holistic scoring  & VLM scorer: mlx-vlm (macOS) / llama.cpp (Linux) & Fast local VLM; thinking always suppressed \\
 Tactical LLM      & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Sparse MoE; drives the conversation agent; thinking off by default \\
 Strategic LLM     & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Larger MoE; bf16; runs only while Loop is stopped \\
 Web search        & SearXNG (K3s)                           & Self-hosted; backs the agent's \texttt{search\_web} tool \\
@@ -468,7 +468,7 @@ the following internal components:
         the right agent. Listens on \texttt{loop.verdicts} and stages each
         verdict in \texttt{pending\_decisions} (crash-recovery record,
         cleared when the agent accepts or gives up on the image); it does
-        \emph{not} wake the agent, which collects results itself (see
+        not wake the agent, which collects results itself (see
         below). Also restarts the
         tactical LLM server if a model call times out.
   \item[\texttt{ConversationAgent}] The decision-maker. Runs an agentic
@@ -515,7 +515,7 @@ emits a final JSON decision object.
         appears, or reports a failure if the job has vanished from all
         pipeline staging tables. Rejected and candidate images are both
         returned, with the verdict and rejection reason. A retry is
-        simply another \texttt{submit\_generation} call with a revised prompt;
+        another \texttt{submit\_generation} call with a revised prompt;
         the agent is not permitted to resubmit an identical prompt within a
         turn.
   \item[Final decisions] \texttt{accept} (marks the image
@@ -523,8 +523,8 @@ emits a final JSON decision object.
         \texttt{decision} event), \texttt{give\_up}, \texttt{await\_input}
         (reply to the operator and wait), and \texttt{escalate} (shut the
         pipeline down so strategic mode can take over).
-  \item[Guards] The pipeline enforces behaviour that the model cannot be
-        trusted to follow on its own: on the first turn it injects a
+  \item[Guards] Several rules are enforced in code rather than left to the
+        model: on the first turn it injects a
         requirement to ask about visual style unless the user already gave
         one; \texttt{install\_model} is refused unless the operator approved
         a prior install proposal in an earlier message; \texttt{search\_web}
@@ -607,7 +607,7 @@ results and decisions are written to PostgreSQL.
 % ============================================================
 
 All pipeline addresses use anycast routing (queue semantics: one consumer
-receives). There are no multicast (topic) addresses --- WebSocket broadcast
+receives). There are no multicast (topic) addresses. WebSocket broadcast
 to browsers is handled in-process by \texttt{GalleryBroadcastService}.
 
 \begin{center}
@@ -618,8 +618,8 @@ to browsers is handled in-process by \texttt{GalleryBroadcastService}.
 \texttt{loop.generate}  & AMQP~1.0 & WorkflowController, ConversationAgent & ComfyUiWorker \\
 \texttt{loop.generated} & AMQP~1.0 & ComfyUiWorker                     & Scorer \\
 \texttt{loop.verdicts}  & AMQP~1.0 & Scorer (candidates only)          & ConversationAgentManager \\
-\texttt{loop.retry}     & AMQP~1.0 & (none --- unused)                 & ComfyUiWorker \\
-\texttt{loop.inpaint}   & AMQP~1.0 & (none --- not implemented)        & ComfyUiWorker \\
+\texttt{loop.retry}     & AMQP~1.0 & (none; unused)                    & ComfyUiWorker \\
+\texttt{loop.inpaint}   & AMQP~1.0 & (none; not implemented)           & ComfyUiWorker \\
 \texttt{pipeline.dead}  & AMQP~1.0 & (DLX from all queues)             & (none; Artemis console) \\
 \bottomrule
 \end{tabular}
@@ -686,7 +686,7 @@ implemented).
         \texttt{verdict = rejected} and \texttt{rejection\_reason =
         clip\_threshold} and the flow stops. Otherwise the image is written as
         a \texttt{candidate} and published to \texttt{loop.verdicts} with the
-        full scorer results. VLM scores are always forwarded --- the agent
+        full scorer results. VLM scores are always forwarded, and the agent
         decides what to do with them.
 
   \item \texttt{ConversationAgentManager} receives the verdict and inserts it
@@ -973,7 +973,7 @@ Operators should use \texttt{soxhlet.sh} rather than calling these directly.
 Loop mode always forks a background monitor after startup. When the pipeline
 process exits, the monitor looks for an unhandled
 \texttt{mode\_switch\_requested} row in \texttt{pipeline\_events} and, if one
-exists, starts \texttt{strategic.sh}. Note that the current
+exists, starts \texttt{strategic.sh}. The current
 \texttt{ConversationAgent} implements \texttt{escalate} by shutting the
 pipeline down but does not itself insert a \texttt{pipeline\_events} row, so
 the monitor will report ``no pending escalation'' unless the row is written by
