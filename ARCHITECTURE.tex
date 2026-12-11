@@ -8,7 +8,9 @@
 \usepackage[margin=1.25in]{geometry}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{array}
 \usepackage{booktabs}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 \usepackage{listings}
 \usepackage{xcolor}
 \usepackage[colorlinks=true,linkcolor=black,urlcolor=black,citecolor=black]{hyperref}
@@ -1168,7 +1170,7 @@ model sizes and bit widths, not measured; no CUDA machine has run this yet.
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{4.1cm}p{3.1cm}p{3.5cm}p{3.5cm}@{}}
+\begin{tabular}{@{}L{4.1cm}L{3.1cm}L{3.5cm}L{3.5cm}@{}}
 \toprule
 \textbf{Component} & \textbf{Role} & \textbf{macOS (unified)} & \textbf{Linux Blackwell (VRAM)} \\
 \midrule
@@ -1188,7 +1190,8 @@ OS / system overhead     &                                 & $\sim$2\,GB        
 
 The key-value cache for the tactical LLM comes on top of its weights. With an
 FP8 cache on Linux it is half the size of an FP16 cache, which is the main
-setting that lowers memory without changing the model.
+setting that lowers memory without changing the weights (it can slightly
+affect output quality).
 
 The tactical LLM and the VLM scorer do not run simultaneously in the hot path
 (VLM scoring completes before tactical inference begins), but both remain
