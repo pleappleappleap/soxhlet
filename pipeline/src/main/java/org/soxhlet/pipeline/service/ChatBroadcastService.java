@@ -68,6 +68,15 @@ public class ChatBroadcastService {
         broadcast(conversationId, msg);
     }
 
+    /** A transient one-line note about what the agent is doing; the UI drops it when the reply arrives. */
+    public void sendStatus(String conversationId, String text) {
+        ObjectNode msg = mapper.createObjectNode();
+        msg.put("type", "status");
+        msg.put("conversation_id", conversationId);
+        msg.put("text", text);
+        broadcast(conversationId, msg);
+    }
+
     public void sendProgress(String conversationId, String text) {
         ObjectNode msg = mapper.createObjectNode();
         msg.put("type", "progress");

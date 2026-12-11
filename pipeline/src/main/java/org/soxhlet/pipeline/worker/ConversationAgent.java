@@ -106,6 +106,7 @@ public class ConversationAgent implements Runnable {
 
     private void processUserMessage(String text) {
         try {
+            mgr.chatBroadcast.sendStatus(conversationId, "Working on it…");
             List<ObjectNode> messages = buildConversation(conversationId);
 
             // First turn + no explicit style -> append a mandatory reminder to the system message
@@ -382,6 +383,7 @@ public class ConversationAgent implements Runnable {
                     conversation.add(toolResult);
                     if ("submit_generation".equals(toolName)) stripImages(conversation);
                     if (pendingImageMessage != null) {
+                        mgr.chatBroadcast.sendStatus(conversationId, "Looking at the image…");
                         stripImages(conversation);
                         conversation.add(pendingImageMessage);
                         pendingImageMessage = null;
@@ -580,9 +582,29 @@ public class ConversationAgent implements Runnable {
 
     // -- Tool execution ---------------------------------------------------------
 
+    /** One-line description of a tool call for the user, or null when it needs none. */
+    private String statusFor(String toolName, String argsJson) {
+        JsonNode args;
+        try { args = mgr.mapper.readTree(argsJson); } catch (Exception e) { args = mgr.mapper.createObjectNode(); }
+        return switch (toolName) {
+            case "get_available_models" -> "Checking the installed models…";
+            case "get_workflow"         -> "Reading the workflow " + args.path("name").asText("") + "…";
+            case "search_web"           -> "Searching the web: " + args.path("query").asText("");
+            case "install_model"        -> "Installing " + args.path("filename").asText("a model") + "…";
+            case "check_system_status"  -> "Checking system status…";
+            case "validate_workflow"    -> "Validating the workflow…";
+            case "submit_generation"    -> "Submitting the generation…";
+            case "wait_for_result"      -> "Rendering and scoring (usually a minute or two)…";
+            case "record_assessment"    -> "Recording my assessment…";
+            default -> null;
+        };
+    }
+
     private String executeToolCall(String toolName, String argsJson, List<ObjectNode> conversation, int conversationBase) {
         log.info("Tool call [" + conversationId.substring(0, 8) + "]: " + toolName
                 + (argsJson.length() > 2 ? " " + argsJson.substring(0, Math.min(120, argsJson.length())) : ""));
+        String status = statusFor(toolName, argsJson);
+        if (status != null) mgr.chatBroadcast.sendStatus(conversationId, status);
         return switch (toolName) {
             case "record_assessment"  -> executeRecordAssessment(argsJson);
             case "get_available_models" -> executeGetAvailableModels();
