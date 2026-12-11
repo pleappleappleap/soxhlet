@@ -7,7 +7,7 @@ ifeq ($(OS),Windows_NT)
 endif
 
 .PHONY: all lint typecheck test build format docs clean distclean config-default menuconfig \
-        prereqs prereqs-system prereqs-python models models-pick setup \
+        prereqs prereqs-system prereqs-python prereqs-vllm models models-pick setup \
         k8s-install middleware-apply comfyui-nodes targets check-docs
 
 targets:
@@ -26,6 +26,7 @@ targets:
 	@printf "%-20s %s\n" "prereqs"        "Run prereqs-system and prereqs-python."
 	@printf "%-20s %s\n" "prereqs-system" "Install Python 3.11, yq, Java 21, and the HuggingFace CLI."
 	@printf "%-20s %s\n" "prereqs-python" "Create all Python venvs: root, scorers, ComfyUI, and tactical-llm."
+	@printf "%-20s %s\n" "prereqs-vllm"   "Optional: create the vLLM venv (Linux, NVFP4 on Blackwell)."
 	@printf "%-20s %s\n" "k8s-install"    "Install Colima, K3s, or Rancher Desktop if no cluster is present."
 	@printf "%-20s %s\n" "middleware-apply" "Apply K3s manifests for Artemis, PostgreSQL, and SearXNG (idempotent)."
 	@printf "%-20s %s\n" "comfyui-nodes"  "Clone inpaint-nodes and segment_anything into ComfyUI/custom_nodes/."
@@ -317,11 +318,12 @@ prereqs-system: k8s-install
 # Create both Python venvs and install all packages into each.
 # Sentinel files (venv/.installed, loop/scorers/venv/.installed) let Make
 # skip reinstallation when nothing has changed.
-# vLLM serves the LLMs on Linux. It has its own venv because it pins its own torch.
-VLLM_VENV_TARGET := $(if $(filter Linux,$(shell uname -s)),loop/vllm/venv/.installed)
-
 prereqs-python: venv/.installed loop/scorers/venv/.installed loop/ComfyUI/venv/.installed \
-                loop/tactical-llm/venv/.installed $(VLLM_VENV_TARGET)
+                loop/tactical-llm/venv/.installed
+
+# Optional: vLLM, for serving NVFP4 checkpoints on NVIDIA Blackwell (linux.server: vllm).
+# It has its own venv because it pins its own torch. Not part of `make setup`.
+prereqs-vllm: loop/vllm/venv/.installed
 
 loop/vllm/venv/.installed:
 	python3.11 -m venv loop/vllm/venv
