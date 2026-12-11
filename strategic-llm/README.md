@@ -1,7 +1,7 @@
 # Strategic LLM
 
 Serves the strategic model with an OpenAI-compatible API on port 12005, using
-`mlx_lm.server` on macOS and vLLM or `llama_cpp.server` on Linux. Managed by
+`mlx_lm.server` on macOS and llama.cpp's `llama-server` or vLLM on Linux. Managed by
 `strategic_llm.sh` and orchestrated by `strategic.sh`, normally through
 `soxhlet.sh start strategic`.
 
@@ -58,11 +58,15 @@ a large mixture-of-experts model.
 
 - **macOS:** bf16, about 240 GB on disk. `mlx_lm.server` loads the safetensors
   directly and MLX demand-pages inactive expert weights from SSD, so the working
-  set is bounded by available unified memory.
-- **Linux:** the default is a 4-bit NVFP4 checkpoint of about 75 GB served by
-  vLLM, which targets NVIDIA Blackwell GPUs and needs a GPU of about 96 GB. This
-  has not been run yet. Setting `strategic.model.linux.server` to `llama_cpp`
-  serves a GGUF file instead, on any hardware.
+  set is bounded by available unified memory. bf16 is deliberate: when last
+  tested, MLX's cost of unpacking quantized weights made quantized models slow.
+  That may have improved, and a 4-bit model would be smaller, but the effect on
+  speed and memory can only be found by testing.
+- **Linux:** the default is a Q4_K_M GGUF of about 70 to 75 GB served by
+  `llama-server`, with the expert weights kept in system RAM (`n_cpu_moe: all`).
+  The machine needs about 96 GB of RAM but only a modest GPU. This has not been
+  run yet. Setting `strategic.model.linux.server` to `vllm` serves an NVFP4
+  checkpoint of about 75 GB entirely from GPU memory (a 96 GB-class card).
 
 Thinking is always on in strategic mode.
 
