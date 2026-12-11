@@ -106,7 +106,6 @@ public class ConversationAgent implements Runnable {
 
     private void processUserMessage(String text) {
         try {
-            announce("Working on it…");
             List<ObjectNode> messages = buildConversation(conversationId);
 
             // First turn + no explicit style -> append a mandatory reminder to the system message
@@ -1264,7 +1263,9 @@ public class ConversationAgent implements Runnable {
                             .addValue("recs",   recs,   java.sql.Types.ARRAY)
                             .addValue("id",     UUID.fromString(imageUuid)));
             if (updated == 0) return "Error: no image with image_uuid " + imageUuid;
-            return "Assessment recorded for " + imageUuid + ".";
+            return "Assessment recorded for " + imageUuid + ". Now decide: emit accept (with this image_uuid) if the "
+                    + "image meets the intent, give_up if the budget is spent or it cannot be fixed, or call "
+                    + "submit_generation with a REVISED prompt. Do not call wait_for_result again for this image.";
         } catch (Exception e) {
             return "Error: " + e.getMessage();
         }
