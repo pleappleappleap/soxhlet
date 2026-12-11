@@ -1203,6 +1203,8 @@ public class ConversationAgent implements Runnable {
                     "interaction_plausibility", "lighting_consistency"}) {
                 double v = score(args, dim);
                 if (!Double.isNaN(v)) scores.put(dim, v);
+                else if (!args.path(dim).asText("").isBlank())
+                    return "Error: " + dim + " must be a number from 0 to 10, got '" + args.path(dim).asText() + "'";
             }
             if (!scores.has("intent_adherence"))
                 return "Error: intent_adherence must be a number from 0 to 10";
@@ -1277,7 +1279,7 @@ public class ConversationAgent implements Runnable {
                     + ". Then call record_assessment."));
             return msg;
         } catch (Exception e) {
-            log.warning("Could not load image " + imagePath + " for the agent: " + e.getMessage());
+            log.severe("Could not load image " + imagePath + " for the agent: " + e);
             return null;
         }
     }
@@ -1366,6 +1368,10 @@ public class ConversationAgent implements Runnable {
                 if (pendingImageMessage != null) {
                     sb.append("\nThe image follows in the next message.\n");
                 } else {
+                    log.severe("Image for " + imageUuid + " could not be loaded from " + imagePath);
+                    mgr.chatBroadcast.sendError(conversationId,
+                            "The generated image could not be loaded from " + imagePath
+                            + ", so the agent cannot look at it. Check the pipeline log.");
                     sb.append("\n[IMAGE UNAVAILABLE] The image file could not be loaded, so you cannot see it. "
                             + "Do NOT call record_assessment and do NOT accept it. Call check_system_status(), "
                             + "or tell the user the image could not be loaded.\n");
