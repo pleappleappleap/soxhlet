@@ -54,8 +54,56 @@ _detect_mode() {
 
 # ── Commands ───────────────────────────────────────────────────────────────────
 
+# ── Single components ──────────────────────────────────────────────────────────
+# Undocumented in the usage text on purpose: for development and testing.
+# `start|stop|restart NAME` acts on one component only. It refuses when the
+# component belongs to the other mode, and does not start middleware.
+
+_is_component() {
+    case "$1" in
+        comfyui|tactical_llm|clip_scorer|vlm_scorer|pipeline|strategic_llm) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_component() {
+    local action="$1" name="$2" current waited=0
+    current=$(_detect_mode)
+    if [ "$name" = "strategic_llm" ]; then
+        if [ "$current" = "loop" ]; then
+            echo "ERROR: loop mode is active — stop it before using $name." >&2
+            exit 1
+        fi
+        "$SOXHLET_ROOT/strategic-llm/strategic_llm.sh" "$action" || exit 1
+        if [ "$action" != "stop" ]; then
+            printf "==> Waiting for %s" "$name"
+            until "$SOXHLET_ROOT/strategic-llm/strategic_llm.sh" health >/dev/null 2>&1; do
+                if [ "$waited" -ge 300 ]; then
+                    echo ""
+                    echo "ERROR: $name did not become healthy within 300s" >&2
+                    exit 1
+                fi
+                sleep 2
+                waited=$((waited + 2))
+                printf "."
+            done
+            echo " ready"
+        fi
+        return 0
+    fi
+    if [ "$current" = "strategic" ]; then
+        echo "ERROR: strategic mode is active — stop it before using $name." >&2
+        exit 1
+    fi
+    "$LOOP_DIR/loop.sh" unit "$action" "$name"
+}
+
 _start() {
     local mode="${1:-loop}"
+    if _is_component "$mode"; then
+        _component start "$mode"
+        return
+    fi
     case "$mode" in
         loop|strategic) ;;
         *) echo "Usage: $0 start [loop | strategic]" >&2; exit 1 ;;
@@ -185,13 +233,15 @@ case "${1:-status}" in
         case "${2:-}" in
             --all) _stop_all ;;
             "")    _stop ;;
-            *) echo "Usage: $0 stop [--all]" >&2; exit 1 ;;
+            *) if _is_component "$2"; then _component stop "$2"
+               else echo "Usage: $0 stop [--all]" >&2; exit 1; fi ;;
         esac ;;
     restart)
         case "${2:-}" in
             --all) _restart_all ;;
             "")    _restart ;;
-            *) echo "Usage: $0 restart [--all]" >&2; exit 1 ;;
+            *) if _is_component "$2"; then _component restart "$2"
+               else echo "Usage: $0 restart [--all]" >&2; exit 1; fi ;;
         esac ;;
     repair)
         case "${2:-}" in

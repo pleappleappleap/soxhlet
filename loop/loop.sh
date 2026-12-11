@@ -280,9 +280,44 @@ _health() {
     return $ok
 }
 
+# ── Single component ───────────────────────────────────────────────────────────
+# loop.sh unit {start|stop|restart} NAME. Used by soxhlet.sh for starting one
+# component on its own. Runs here so the exported config environment above
+# reaches the component (the Java pipeline needs it). Middleware is not started.
+
+_unit_start() {
+    case "$1" in
+        comfyui)      "$LOOP_DIR/comfyui.sh" start
+                      component_wait_healthy "${_COMFYUI_URL}/system_stats" "ComfyUI" 180 ;;
+        tactical_llm) "$LOOP_DIR/tactical_llm.sh" start
+                      component_wait_healthy "${_LLM_BASE}/v1/models" "tactical_llm" 300 ;;
+        clip_scorer)  "$LOOP_DIR/clip_scorer.sh" start
+                      component_wait_healthy "http://localhost:${_CLIP_PORT}/health" "clip-scorer" 60 ;;
+        vlm_scorer)   "$LOOP_DIR/vlm_scorer.sh" start
+                      component_wait_healthy "http://localhost:${_VLM_PORT}/health" "vlm-scorer" 120 ;;
+        pipeline)     "$LOOP_DIR/pipeline.sh" start
+                      component_wait_healthy "$_PIPELINE_HEALTH" "pipeline" 120 '"UP"' ;;
+    esac
+}
+
+_unit() {
+    local action="$1" name="$2"
+    case "$name" in
+        comfyui|tactical_llm|clip_scorer|vlm_scorer|pipeline) ;;
+        *) echo "ERROR: unknown loop component '$name'" >&2; exit 1 ;;
+    esac
+    case "$action" in
+        start)   _unit_start "$name" ;;
+        stop)    "$LOOP_DIR/$name.sh" stop ;;
+        restart) "$LOOP_DIR/$name.sh" stop; sleep 1; _unit_start "$name" ;;
+        *) echo "ERROR: unit action must be start, stop or restart" >&2; exit 1 ;;
+    esac
+}
+
 # ── Dispatch ───────────────────────────────────────────────────────────────────
 
 case "${1:-status}" in
+    unit)        _unit "${2:-}" "${3:-}" ;;
     start)  _AUTO_ESCALATE=1 _start ;;
     stop)
         case "${2:-}" in
