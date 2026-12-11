@@ -1,7 +1,7 @@
 # Strategic LLM
 
-Serves the strategic model via `mlx_lm.server` (macOS) or `llama_cpp.server`
-(Linux and Windows), with an OpenAI-compatible API on port 12005. Managed by
+Serves the strategic model with an OpenAI-compatible API on port 12005, using
+`mlx_lm.server` on macOS and vLLM or `llama_cpp.server` on Linux. Managed by
 `strategic_llm.sh` and orchestrated by `strategic.sh`, normally through
 `soxhlet.sh start strategic`.
 
@@ -53,12 +53,16 @@ The strategic page is a static file served by the Spring Boot pipeline at
 
 ## Model
 
-Set in `config.yaml` under `strategic.model`; `make models` downloads it. The
-default is a large mixture-of-experts model at bf16, which is several hundred
-GB on disk. On macOS, `mlx_lm.server` loads the safetensors directly and MLX
-demand-pages inactive expert weights from SSD, so the working set is bounded
-by available unified memory. On Linux and Windows a GGUF file is served by
-`llama_cpp.server`.
+Set in `config.yaml` under `strategic.model`; `make models` downloads it. It is
+a large mixture-of-experts model.
+
+- **macOS:** bf16, about 240 GB on disk. `mlx_lm.server` loads the safetensors
+  directly and MLX demand-pages inactive expert weights from SSD, so the working
+  set is bounded by available unified memory.
+- **Linux:** the default is a 4-bit NVFP4 checkpoint of about 75 GB served by
+  vLLM, which targets NVIDIA Blackwell GPUs and needs a GPU of about 96 GB. This
+  has not been run yet. Setting `strategic.model.linux.server` to `llama_cpp`
+  serves a GGUF file instead, on any hardware.
 
 Thinking is always on in strategic mode.
 
