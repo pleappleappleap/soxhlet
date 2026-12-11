@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClient;
 import org.postgresql.util.PGobject;
 
 import org.soxhlet.pipeline.config.TacticalLlmConfig;
+import org.soxhlet.pipeline.service.ImageSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,6 +68,7 @@ public class Critic {
     private final RestClient llm;
     private final ObjectMapper mapper;
     private final TacticalLlmConfig cfg;
+    private final ImageSource images;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "critic");
         t.setDaemon(true);
@@ -77,11 +79,13 @@ public class Critic {
     public Critic(NamedParameterJdbcTemplate jdbc,
                   @Qualifier("tacticalLlmClient") RestClient llm,
                   ObjectMapper mapper,
-                  TacticalLlmConfig cfg) {
+                  TacticalLlmConfig cfg,
+                  ImageSource images) {
         this.jdbc = jdbc;
         this.llm = llm;
         this.mapper = mapper;
         this.cfg = cfg;
+        this.images = images;
     }
 
     /** Review in the background. The outcome, or the failure, is written to the image row. */
@@ -99,8 +103,8 @@ public class Critic {
     }
 
     private ObjectNode review(String imagePath, List<String> previousMajors) throws Exception {
-        Path file = imagePath.startsWith("file:") ? Path.of(java.net.URI.create(imagePath)) : Path.of(imagePath);
-        String uri = "data:image/png;base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(file));
+        ImageSource.Image image = images.fetch(imagePath);
+        String uri = "data:" + image.contentType() + ";base64," + Base64.getEncoder().encodeToString(image.bytes());
         String prompt = PROMPT + "\n" + String.format(FORMAT, previousMajors.isEmpty() ? "" : " \"previous\": [...],")
                 + (previousMajors.isEmpty() ? "" : String.format(PREVIOUS, String.join("\n", previousMajors.stream()
                         .map(s -> "- " + s).toList())));

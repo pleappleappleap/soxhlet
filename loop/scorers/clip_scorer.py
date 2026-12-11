@@ -72,8 +72,6 @@ def _open_image(path: str) -> Image.Image:
     if path.startswith(("http://", "https://")):
         with urllib.request.urlopen(path) as resp:
             return Image.open(io.BytesIO(resp.read())).convert("RGB")
-    if path.startswith("file://"):
-        path = urllib.parse.urlparse(path).path
     return Image.open(path).convert("RGB")
 
 

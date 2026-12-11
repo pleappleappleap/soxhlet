@@ -1,17 +1,13 @@
 package org.soxhlet.pipeline.api;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.soxhlet.pipeline.service.ImageSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestClient;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
@@ -22,13 +18,11 @@ public class ImageController {
     private static final Logger log = Logger.getLogger(ImageController.class.getName());
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final RestClient httpClient;
+    private final ImageSource images;
 
-    public ImageController(
-            NamedParameterJdbcTemplate jdbc,
-            @Value("${comfyui.url:http://localhost:8188}") String comfyuiUrl) {
+    public ImageController(NamedParameterJdbcTemplate jdbc, ImageSource images) {
         this.jdbc = jdbc;
-        this.httpClient = RestClient.builder().build();
+        this.images = images;
     }
 
     @GetMapping("/image/{imageUuid}")
@@ -41,35 +35,12 @@ public class ImageController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body("image not found or not yet generated".getBytes());
         }
-
-        String imagePath = paths.get(0);
-
         try {
-            if (imagePath.startsWith("http")) {
-                byte[] data = httpClient.get()
-                        .uri(imagePath)
-                        .retrieve()
-                        .body(byte[].class);
-                return ResponseEntity.ok()
-                        .contentType(MediaType.IMAGE_PNG)
-                        .body(data);
-            }
-
-            // image_path is stored as a file:// URI by the pipeline; accept a plain path too.
-            Path file = imagePath.startsWith("file:") ? Path.of(java.net.URI.create(imagePath)) : Path.of(imagePath);
-            if (!Files.exists(file)) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                        .body("image file not found on disk".getBytes());
-            }
-            byte[] data = Files.readAllBytes(file);
-            String contentType = Files.probeContentType(file);
-            MediaType mediaType = contentType != null
-                    ? MediaType.parseMediaType(contentType) : MediaType.IMAGE_PNG;
-            return ResponseEntity.ok().contentType(mediaType).body(data);
-
+            ImageSource.Image image = images.fetch(paths.get(0));
+            return ResponseEntity.ok().contentType(image.contentType()).body(image.bytes());
         } catch (Exception e) {
             log.warning("Failed to serve image " + imageUuid + ": " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(("error: " + e.getMessage()).getBytes());
         }
     }

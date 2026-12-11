@@ -1544,14 +1544,10 @@ public class ConversationAgent implements Runnable {
 
     private ObjectNode buildImageMessage(String imageUuid, String imagePath, String intent) {
         try {
-            // image_path is stored as a file:// URI by the pipeline; accept a plain path too.
-            Path file = imagePath.startsWith("file:") ? Path.of(URI.create(imagePath)) : Path.of(imagePath);
-            byte[] bytes = Files.readAllBytes(file);
+            org.soxhlet.pipeline.service.ImageSource.Image image = mgr.images.fetch(imagePath);
             imageLoadError = null;
-            String lower = imagePath.toLowerCase();
-            String mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
-                        : lower.endsWith(".webp") ? "image/webp" : "image/png";
-            String uri = "data:" + mime + ";base64," + java.util.Base64.getEncoder().encodeToString(bytes);
+            String uri = "data:" + image.contentType() + ";base64,"
+                    + java.util.Base64.getEncoder().encodeToString(image.bytes());
             ObjectNode msg = mgr.mapper.createObjectNode().put("role", "user");
             ArrayNode parts = msg.putArray("content");
             parts.add(mgr.mapper.createObjectNode().put("type", "image_url")

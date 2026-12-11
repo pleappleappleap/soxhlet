@@ -61,7 +61,6 @@ public class ComfyUiWorker {
     private final RestClient comfyClient;
     private final GalleryBroadcastService galleryBroadcast;
     private final Path workflowsDir;
-    private final Path comfyuiOutputDir;
     private final HttpClient httpClient;
 
     public ComfyUiWorker(
@@ -72,8 +71,7 @@ public class ComfyUiWorker {
             ModelsConfig modelsConfig,
             GalleryBroadcastService galleryBroadcast,
             @Value("${comfyui.url:http://localhost:8188}") String comfyuiUrlParam,
-            @Value("${ui.workflows-dir:loop/workflows}") String workflowsDirParam,
-            @Value("${comfyui.output-dir:loop/ComfyUI/output}") String comfyuiOutputDirParam) {
+            @Value("${ui.workflows-dir:loop/workflows}") String workflowsDirParam) {
         this.requiresNew = new TransactionTemplate(txManager);
         this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.jdbc = jdbc;
@@ -83,7 +81,6 @@ public class ComfyUiWorker {
         this.galleryBroadcast = galleryBroadcast;
         this.comfyClient = RestClient.builder().baseUrl(comfyuiUrlParam).build();
         this.workflowsDir = Path.of(workflowsDirParam).toAbsolutePath().normalize();
-        this.comfyuiOutputDir = Path.of(comfyuiOutputDirParam).toAbsolutePath().normalize();
         this.httpClient = HttpClient.newHttpClient();
     }
 
@@ -695,10 +692,11 @@ public class ComfyUiWorker {
                 JsonNode img = nodeOutput.get("images").get(0);
                 String filename  = img.get("filename").asText();
                 String subfolder = img.get("subfolder").asText("");
-                Path localPath = subfolder.isEmpty()
-                        ? comfyuiOutputDir.resolve(filename)
-                        : comfyuiOutputDir.resolve(subfolder).resolve(filename);
-                return localPath.toUri().toString(); // file:///absolute/path/to/image.png
+                String type = img.path("type").asText("output");
+                // Recorded as ComfyUI's HTTP /view URL, so no component needs ComfyUI's disk.
+                return org.springframework.web.util.UriComponentsBuilder.fromUriString(comfyuiUrl)
+                        .path("/view").queryParam("filename", filename).queryParam("subfolder", subfolder)
+                        .queryParam("type", type).encode().build().toUriString();
             }
         }
         throw new RuntimeException("No image output found for prompt " + promptId);
