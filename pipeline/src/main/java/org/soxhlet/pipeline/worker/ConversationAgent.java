@@ -1260,7 +1260,9 @@ public class ConversationAgent implements Runnable {
 
     private ObjectNode buildImageMessage(String imageUuid, String imagePath, String intent) {
         try {
-            byte[] bytes = Files.readAllBytes(Path.of(imagePath));
+            // image_path is stored as a file:// URI by the pipeline; accept a plain path too.
+            Path file = imagePath.startsWith("file:") ? Path.of(URI.create(imagePath)) : Path.of(imagePath);
+            byte[] bytes = Files.readAllBytes(file);
             String lower = imagePath.toLowerCase();
             String mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
                         : lower.endsWith(".webp") ? "image/webp" : "image/png";
@@ -1361,7 +1363,13 @@ public class ConversationAgent implements Runnable {
 
             if (imagePath != null && !"rejected".equals(verdict)) {
                 pendingImageMessage = buildImageMessage(imageUuid, imagePath, prompt);
-                sb.append("\nThe image follows in the next message.\n");
+                if (pendingImageMessage != null) {
+                    sb.append("\nThe image follows in the next message.\n");
+                } else {
+                    sb.append("\n[IMAGE UNAVAILABLE] The image file could not be loaded, so you cannot see it. "
+                            + "Do NOT call record_assessment and do NOT accept it. Call check_system_status(), "
+                            + "or tell the user the image could not be loaded.\n");
+                }
             }
 
             // Save scoring result to chat history
