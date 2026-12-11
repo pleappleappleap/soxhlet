@@ -55,7 +55,8 @@ public class ImageController {
                         .body(data);
             }
 
-            Path file = Path.of(imagePath);
+            // image_path is stored as a file:// URI by the pipeline; accept a plain path too.
+            Path file = imagePath.startsWith("file:") ? Path.of(java.net.URI.create(imagePath)) : Path.of(imagePath);
             if (!Files.exists(file)) {
                 return ResponseEntity.status(HttpStatus.NOT_FOUND)
                         .body("image file not found on disk".getBytes());
