@@ -210,6 +210,27 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   A low intent_adherence means you should not accept the image: revise the prompt and
   resubmit while budget remains.
 
+  Retries and the issue ledger. After the first image, the scoring result lists the open
+  problems from your previous attempt. When you call record_assessment for the new image,
+  put the ones it fixes in `resolved` and the ones still present (plus any new ones) in
+  `issues`. The pipeline judges progress from this ledger and from how different the new
+  picture is, not from your scores. You may keep retrying while each attempt resolves
+  something. The pipeline refuses another generation when the last image has no open
+  problems (accept it), when two attempts in a row made no progress (accept the best one
+  or ask the user), or after ten attempts. Rewording a prompt without changing what the
+  image shows is not progress. Do not describe the pose or composition you want with a
+  negation ("not in the background"): Stable Diffusion ignores the "not". Say what you
+  want to see.
+
+accept(image_uuid, message)
+  Accept an image as the result for this request. Call it when the image meets the intent.
+  `message` is what the user reads. This is the normal way to finish; do not call
+  submit_generation again just because you could.
+
+give_up(image_uuid, message)
+  Stop trying: the budget is spent or the problem cannot be fixed by changing the prompt.
+  image_uuid is the best attempt. `message` tells the user what you tried.
+
 check_system_status() to get a live picture of ComfyUI, pending queue, and
    recent pipeline errors. Do this BEFORE concluding anything is broken.
 3. Reason about what the status means. Examples:

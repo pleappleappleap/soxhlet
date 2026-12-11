@@ -372,6 +372,20 @@ public class ConversationAgent implements Runnable {
                         } catch (Exception ignored) { /* unparseable args fail in the normal path */ }
                     }
 
+                    // Retries continue while they make progress and stop when they do not.
+                    if ("submit_generation".equals(toolName)) {
+                        java.util.Optional<String> blocked = RetryGuard.evaluate(loadAttempts());
+                        if (blocked.isPresent()) {
+                            log.info("Retry blocked [" + conversationId.substring(0, 8) + "]: " + blocked.get());
+                            ObjectNode toolResult = mgr.mapper.createObjectNode();
+                            toolResult.put("role", "tool");
+                            toolResult.put("tool_call_id", toolCallId);
+                            toolResult.put("content", blocked.get());
+                            conversation.add(toolResult);
+                            continue;
+                        }
+                    }
+
                     // submit_generation must use a new prompt every time.
                     if ("submit_generation".equals(toolName)) {
                         try {
@@ -558,6 +572,22 @@ public class ConversationAgent implements Runnable {
                 Map.of("image_uuid", "The image_uuid returned by submit_generation"),
                 List.of("image_uuid")));
 
+        tools.add(buildTool("accept",
+                "Accept an image as the result for this request. Use it when the image meets the intent. " +
+                "This ends the work on this request.",
+                Map.of("image_uuid", "The image_uuid you are accepting",
+                       "message",    "What you tell the user: what the image shows and why it meets the intent",
+                       "reasoning",  "Internal reasoning, not shown to the user"),
+                List.of("image_uuid", "message")));
+
+        tools.add(buildTool("give_up",
+                "Stop trying to get this request right. Use it when the budget is spent or the problem " +
+                "cannot be fixed by changing the prompt.",
+                Map.of("image_uuid", "The image_uuid of the best attempt",
+                       "message",    "What you tell the user: what you tried and why you are stopping",
+                       "reasoning",  "Internal reasoning, not shown to the user"),
+                List.of("image_uuid", "message")));
+
         tools.add(buildTool("record_assessment",
                 "Record your own assessment of the image you were just shown, judged against the " +
                 "intent behind the request. Call this once per image, after looking at it and before " +
@@ -570,6 +600,7 @@ public class ConversationAgent implements Runnable {
                        "interaction_plausibility", "0-10: objects and figures interact plausibly",
                        "lighting_consistency",     "0-10: lighting and shadows agree with each other",
                        "issues",                   "Specific problems you can see, one per line",
+                       "resolved",                 "Retries only: problems from your previous attempt that this image fixes, one per line (empty if none)",
                        "recommendations",          "Specific prompt or parameter changes to try, one per line"),
                 List.of("image_uuid", "intent_adherence", "issues")));
 
@@ -602,6 +633,48 @@ public class ConversationAgent implements Runnable {
     }
 
     // -- Tool execution ---------------------------------------------------------
+
+    private static List<String> openIssues(java.sql.Array arr) throws java.sql.SQLException {
+        List<String> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (Object o : (Object[]) arr.getArray()) {
+            String s = o == null ? "" : o.toString().strip();
+            if (!s.isEmpty() && !s.toLowerCase().startsWith("none")) out.add(s);
+        }
+        return out;
+    }
+
+    /** The images of the current request (since the user's last own message), oldest first. */
+    private List<RetryGuard.Attempt> loadAttempts() {
+        List<Map<String, Object>> rows = mgr.jdbc.queryForList(
+                "SELECT image_uuid, agent_scores, agent_issues, agent_resolved, " +
+                "       1 - (embedding::vector <=> lag(embedding) OVER (ORDER BY created_at)::vector) AS sim " +
+                "FROM images WHERE conversation_id = :c AND created_at > COALESCE(" +
+                "  (SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
+                "     AND role = 'user' AND content NOT LIKE '[SCORING RESULT]%'), '-infinity') " +
+                "ORDER BY created_at",
+                Map.of("c", UUID.fromString(conversationId)));
+        List<RetryGuard.Attempt> attempts = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            try {
+                Double intent = null;
+                if (r.get("agent_scores") != null)
+                    intent = mgr.mapper.readTree(r.get("agent_scores").toString())
+                            .path("intent_adherence").asDouble(Double.NaN);
+                if (intent != null && intent.isNaN()) intent = null;
+                attempts.add(new RetryGuard.Attempt(
+                        r.get("image_uuid").toString(),
+                        r.get("agent_scores") != null,
+                        openIssues((java.sql.Array) r.get("agent_issues")),
+                        !openIssues((java.sql.Array) r.get("agent_resolved")).isEmpty(),
+                        r.get("sim") == null ? null : ((Number) r.get("sim")).doubleValue(),
+                        intent));
+            } catch (Exception e) {
+                throw new IllegalStateException("cannot read attempt " + r.get("image_uuid") + ": " + e.getMessage(), e);
+            }
+        }
+        return attempts;
+    }
 
     /** True when this conversation already has a generated image, so a new submission is a retry. */
     private boolean isRetry() {
@@ -1329,13 +1402,16 @@ public class ConversationAgent implements Runnable {
                 return "Error: intent_adherence must be a number from 0 to 10";
             String[] issues = lines(args, "issues");
             String[] recs   = lines(args, "recommendations");
+            String[] resolved = lines(args, "resolved");
             int updated = mgr.jdbc.update(
-                    "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs " +
+                    "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs, " +
+                    "       agent_resolved = :resolved " +
                     "WHERE image_uuid = :id",
                     new MapSqlParameterSource()
                             .addValue("scores", pgJson(mgr.mapper.writeValueAsString(scores)))
                             .addValue("issues", issues, java.sql.Types.ARRAY)
                             .addValue("recs",   recs,   java.sql.Types.ARRAY)
+                            .addValue("resolved", resolved, java.sql.Types.ARRAY)
                             .addValue("id",     UUID.fromString(imageUuid)));
             if (updated == 0) return "Error: no image with image_uuid " + imageUuid;
             return "Assessment recorded for " + imageUuid + ". Now decide: emit accept (with this image_uuid) if the "
@@ -1484,6 +1560,25 @@ public class ConversationAgent implements Runnable {
                             budget.maxRetries() - budget.retriesUsed(),
                             budget.maxInpaints() - budget.inpaintsUsed()));
                 } catch (Exception ignored) {}
+            }
+
+            List<RetryGuard.Attempt> attempts = loadAttempts();
+            int at = -1;
+            for (int k = 0; k < attempts.size(); k++) if (attempts.get(k).imageUuid().equals(imageUuid)) at = k;
+            if (at > 0) {
+                RetryGuard.Attempt prev = attempts.get(at - 1);
+                Double sim = attempts.get(at).similarityToPrevious();
+                if (sim != null) {
+                    sb.append(String.format("%nSimilarity to your previous attempt: %.2f%s%n", sim,
+                            sim >= RetryGuard.SAME_PICTURE
+                                    ? " (almost the same picture: your change had little effect)" : ""));
+                }
+                if (!prev.openIssues().isEmpty()) {
+                    sb.append("\nOpen problems from your previous attempt. For each, decide whether this image fixes it. "
+                            + "List the ones it fixes in `resolved` when you call record_assessment, and keep the ones "
+                            + "that are still there in `issues`:\n");
+                    for (String p : prev.openIssues()) sb.append("  - ").append(p).append("\n");
+                }
             }
 
             if (imagePath != null && !"rejected".equals(verdict)) {
