@@ -277,7 +277,8 @@ public class ConversationAgent implements Runnable {
                             JsonNode decArgs = mgr.mapper.readTree(argsJson);
                             String decMsg = decArgs.path("message").asText("").strip();
                             if (!decMsg.isEmpty()) {
-                                log.warning("Model called '" + toolName + "' as tool — treating as JSON decision");
+                                if ("await_input".equals(toolName) || "escalate".equals(toolName))
+                                    log.warning("Model called '" + toolName + "' as a tool — treating as JSON decision");
                                 ObjectNode decision = mgr.mapper.createObjectNode();
                                 decision.put("decision", toolName);
                                 decision.set("message", decArgs.get("message"));
@@ -747,7 +748,7 @@ public class ConversationAgent implements Runnable {
             case "check_system_status"  -> "Checking system status…";
             case "validate_workflow"    -> "Validating the workflow…";
             case "submit_generation"    -> describeSubmission(args);
-            case "wait_for_result"      -> "Rendering and scoring (usually a minute or two)…";
+            case "wait_for_result"      -> "Rendering and scoring…";
             case "record_assessment"    -> "Recording my assessment…";
             default -> null;
         };
@@ -1353,7 +1354,7 @@ public class ConversationAgent implements Runnable {
             return mgr.mapper.createObjectNode()
                     .put("status", "submitted")
                     .put("image_uuid", imageUuid)
-                    .put("message", "Generation submitted. Call wait_for_result(\"" + imageUuid + "\") to poll for the result. Expect 60-120 seconds.")
+                    .put("message", "Generation submitted. Call wait_for_result(\"" + imageUuid + "\") to poll for the result.")
                     .toString();
         } catch (Exception e) {
             return "Error: " + e.getMessage();
