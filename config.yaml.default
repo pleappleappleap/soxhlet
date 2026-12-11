@@ -105,8 +105,8 @@ compute:
     backend: auto
   # tactical_llm and strategic_llm backend is platform-determined:
   #   macOS:          mlx_lm.server (MLX native; MoE expert arrays demand-paged by MLX)
-  #   Linux:          vLLM (NVFP4 checkpoint, NVIDIA Blackwell) by default, or
-  #                   llama_cpp.server (GGUF; any hardware) via linux.server
+  #   Linux:          llama.cpp's llama-server (GGUF; MoE experts in system RAM) by
+  #                   default, or vLLM (NVFP4, NVIDIA Blackwell) via linux.server
   # The backend key is informational only — the shell scripts detect the platform
   # via uname and choose the server (on Linux, from linux.server).
   tactical_llm:
@@ -146,19 +146,27 @@ tactical:
     # 35B total, 3B active (MoE A3B). 4.4-bit MSQ ≈ 22 GB — fits alongside loop.
     name: Huihui-Qwen3.6-35B-A3B-abliterated-4.4bit-msq
     source: hf:mlx-community/Huihui-Qwen3.6-35B-A3B-abliterated-4.4bit-msq
-    # ── Linux: NVFP4 checkpoint served by vLLM (NVIDIA Blackwell) ─────────────
-    # NVFP4 is a 4-bit format (~4.5 bits/weight, about 21 GB here) that Blackwell
-    # tensor cores run directly. Untested; written for a Blackwell machine.
-    # `server` selects the engine: vllm | llama_cpp. For any other hardware
-    # (older NVIDIA, AMD, CPU) use the GGUF fallback below with server: llama_cpp.
+    # ── Linux: GGUF served by llama.cpp's llama-server, experts in system RAM ──
+    # Chosen to minimise GPU memory. The attention and shared layers run on the GPU;
+    # the MoE expert weights stay in system RAM. That costs speed, not quality.
+    # Untested: written for an NVIDIA machine, and not yet run on one.
+    #   server:     llama_cpp | vllm
+    #   n_cpu_moe:  all = every layer's experts stay in RAM (least VRAM); a number N
+    #               keeps the experts of N layers in RAM, so a lower N uses more VRAM
+    #               and runs faster.
+    #   server_bin: path to llama-server (default: the one found on PATH). Build
+    #               llama.cpp with CUDA for NVIDIA; see INSTALL.md.
     linux:
-      server: vllm
-      name: Huihui-Qwen3.6-35B-A3B-abliterated-NVFP4
-      source: hf:sakamakismile/Huihui-Qwen3.6-35B-A3B-abliterated-NVFP4
-      # GGUF fallback (llama_cpp.server; any hardware):
-      #   server: llama_cpp
-      #   name: Huihui-Qwen3.6-35B-A3B-abliterated-MTP.Q4_K_M.gguf
-      #   source: hf:huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF
+      server: llama_cpp
+      name: Huihui-Qwen3.6-35B-A3B-abliterated-MTP.Q4_K_M.gguf
+      source: hf:huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF
+      n_cpu_moe: all
+      # server_bin: /path/to/llama-server
+      # Speed option on NVIDIA Blackwell (all ~21 GB of weights in VRAM): vLLM with an
+      # NVFP4 checkpoint. Needs `make prereqs-vllm`. Untested.
+      #   server: vllm
+      #   name: Huihui-Qwen3.6-35B-A3B-abliterated-NVFP4
+      #   source: hf:sakamakismile/Huihui-Qwen3.6-35B-A3B-abliterated-NVFP4
   decisions:
     max_retries: 3    # retry budget per session
     max_inpaints: 2   # inpaint budget per session
@@ -178,22 +186,29 @@ strategic:
     # active expert weights in the available unified RAM (~39% hot at 96 GB).
     # Theoretical ~40 tok/s from RAM; practical ~15–25 tok/s after warmup.
     # Thinking always on for strategic sessions (/think prefix).
+    # Why bf16 and not a 4-bit model: when this was last tested, MLX's cost of
+    # unpacking quantized weights made quantized models slow on this hardware, so a
+    # larger unquantized model was the faster choice. MLX may have improved since.
+    # A 4-bit model would shrink the disk and memory footprint, but the effect on
+    # speed and on memory use can only be found by testing it.
     name: Qwen3.5-122B-A10B-abliterated
     source: hf:Chompa1422/Qwen3.5-122B-A10B-abliterated
-    # ── Linux: NVFP4 checkpoint served by vLLM (NVIDIA Blackwell) ─────────────
-    # About 75 GB of weights, so it needs a GPU with 96 GB or more. Untested.
-    # The repo below is a third-party abliterated NVFP4 build; confirm that it
-    # exists and what it was abliterated from before relying on it.
-    # For other hardware use the GGUF fallback with server: llama_cpp (~70-75 GB
-    # at Q4_K_M; llama.cpp can also keep MoE experts in system RAM).
+    # ── Linux: GGUF served by llama.cpp's llama-server, experts in system RAM ──
+    # About 70-75 GB of weights at Q4_K_M, which stay mostly in system RAM, so the
+    # machine needs roughly 96 GB of RAM or more. Keys as for tactical.model.linux.
+    # Untested. Confirm that the repo below exists before relying on it.
     linux:
-      server: vllm
-      name: Qwen3.5-122B-A10B-abliterated-NVFP4
-      source: hf:bjk110/Qwen3.5-122B-A10B-abliterated-NVFP4
-      # GGUF fallback (llama_cpp.server; any hardware):
-      #   server: llama_cpp
-      #   name: Huihui-Qwen3.5-122B-A10B-abliterated.Q4_K_M.gguf
-      #   source: hf:huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF
+      server: llama_cpp
+      name: Huihui-Qwen3.5-122B-A10B-abliterated.Q4_K_M.gguf
+      source: hf:huihui-ai/Huihui-Qwen3.5-122B-A10B-abliterated-GGUF
+      n_cpu_moe: all
+      # server_bin: /path/to/llama-server
+      # Speed option on NVIDIA Blackwell (~75 GB of weights, all in VRAM, so a 96 GB
+      # GPU): vLLM with an NVFP4 checkpoint. The repo is a third-party build; confirm
+      # what it was abliterated from. Needs `make prereqs-vllm`. Untested.
+      #   server: vllm
+      #   name: Qwen3.5-122B-A10B-abliterated-NVFP4
+      #   source: hf:bjk110/Qwen3.5-122B-A10B-abliterated-NVFP4
 
 ui:
   # chat_backend: override which LLM server the chat panel talks to.
