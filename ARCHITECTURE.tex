@@ -4,6 +4,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{newtxtext,newtxmath}
 \usepackage{microtype}
+\emergencystretch=3em
 \usepackage[margin=1.25in]{geometry}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
@@ -72,15 +73,19 @@
 
 The AI image generation pipeline is an autonomous system that accepts a
 natural language prompt and iteratively generates, scores, and refines
-images until a candidate meeting all quality thresholds is accepted by a
-tactical large language model (LLM).
+images until a candidate meeting the quality thresholds is accepted by an
+agentic large language model (LLM).
 
 A browser-based pipeline UI at \texttt{http://localhost:12000} provides the
-primary operator interface: create and resume creative workflows, watch images
-arrive in a live gallery as they are generated and scored, send thumbs
-up/down feedback, and chat with the tactical LLM to refine creative direction.
-The UI backend is a Spring Boot application serving a single-page frontend
-and streaming gallery events to the browser over WebSocket.
+primary operator interface: create conversations, watch images arrive in a
+live gallery as they are generated and scored, send thumbs up/down feedback,
+and chat with the conversation agent to describe and refine creative
+direction. The agent is the decision-maker: it chooses models, builds
+prompts and workflow graph edits, submits generations, reads the scoring
+results, and decides whether to accept an image, retry, or ask the operator
+for input. The UI backend is a Spring Boot application serving a
+single-page frontend and streaming gallery and chat events to the browser over
+WebSocket.
 
 The pipeline is designed around three principles:
 
@@ -94,9 +99,10 @@ The pipeline is designed around three principles:
         servers are independently deployable. The message broker decouples
         the generation and scoring tiers; scorer capacity scales horizontally.
   \item \textbf{Persistent}: every generated image, its scorer results, and
-        all decision context are recorded in PostgreSQL. The strategic LLM
-        reads this history across sessions to identify patterns and refine
-        creative direction.
+        all decision context are recorded in PostgreSQL. Each conversation
+        also carries a compact, LLM-maintained memory (character names,
+        style preferences, confirmed decisions) so the agent retains intent
+        across turns and restarts.
 \end{enumerate}
 
 % ============================================================
@@ -131,9 +137,11 @@ All platforms       & Free disk       & 100\,GB            & 200\,GB \\
 \end{center}
 
 The pipeline holds approximately 60\,GB of model weights in GPU memory
-simultaneously (ComfyUI + SD~1.5/SDXL/Flux $\approx$7--14\,GB; tactical LLM $\approx$45\,GB active;
-scorers $\approx$8\,GB). The tactical and strategic LLMs are ultra-sparse MoE models
-(80B total, $\sim$3B active per forward pass) served via \texttt{mlx\_lm.server}.
+simultaneously (ComfyUI + SD~1.5/SDXL/Flux $\approx$7--14\,GB; tactical LLM $\approx$22\,GB;
+scorers $\approx$8\,GB). The tactical LLM is a sparse MoE model
+(35B total, $\sim$3B active per forward pass); the strategic LLM is a larger
+MoE (122B total, $\sim$10B active). Both are served via \texttt{mlx\_lm.server}
+on macOS. The exact models are set in \texttt{config.yaml}.
 See Section~\ref{sec:memory} for the per-component breakdown.
 
 \subsection{Bootstrap Prerequisites}
@@ -190,17 +198,18 @@ remaining tools automatically. The table below shows what is installed per
 platform.
 
 \begin{center}
-\begin{tabular}{llll}
+\small
+\begin{tabular}{@{}llll@{}}
 \toprule
 \textbf{Tool} & \textbf{macOS} & \textbf{Linux} & \textbf{Notes} \\
 \midrule
 wget              & ---        & \checkmark & macOS uses curl (system native) \\
 Python 3.11       & \checkmark & \checkmark & via Homebrew / distro packages \\
 yq                & \checkmark & \checkmark & YAML query tool for shell scripts \\
-K3s               & \checkmark & \checkmark & Hosts Artemis and PostgreSQL \\
+K3s               & \checkmark & \checkmark & Hosts Artemis, PostgreSQL, and SearXNG; on macOS provided by Colima \\
 kubectl           & \checkmark & \checkmark & for port-forwards managed by middleware.sh \\
 Java 21+          & \checkmark & \checkmark & for the Spring Boot pipeline \\
-HuggingFace CLI   & \checkmark & \checkmark & \texttt{huggingface-cli} for model downloads \\
+HuggingFace CLI   & \checkmark & \checkmark & \texttt{hf} command, for model downloads \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -208,18 +217,18 @@ HuggingFace CLI   & \checkmark & \checkmark & \texttt{huggingface-cli} for model
 \LaTeX{} is \emph{not} installed automatically --- it is only needed to
 regenerate this document (\texttt{make docs}).
 
-\subsection{ActiveMQ Artemis and PostgreSQL (K3s)}
+\subsection{ActiveMQ Artemis, PostgreSQL, and SearXNG (K3s)}
 
-Artemis and PostgreSQL run as K3s workloads. \texttt{middleware.sh} manages
-them and establishes \texttt{kubectl port-forward} tunnels so local processes
-can reach them on the 12000 port range.
+Artemis, PostgreSQL, and SearXNG (the web-search backend for the agent's
+\texttt{search\_web} tool) run as K3s workloads. On macOS, K3s runs inside a
+Colima VM. \texttt{middleware.sh} manages the workloads and establishes
+\texttt{kubectl port-forward} tunnels so local processes can reach them on
+the 12000 port range. Operators normally do not call it directly;
+\texttt{soxhlet.sh} (Section~\ref{sec:ops}) starts middleware as needed.
 
 \begin{lstlisting}[style=shell]
 # Apply the K3s manifests (once)
 make middleware-apply
-
-# Start middleware and establish port-forwards
-$SOXHLET_ROOT/middleware.sh start
 \end{lstlisting}
 
 Port-forwards established by \texttt{middleware.sh}:
@@ -232,6 +241,7 @@ Port-forwards established by \texttt{middleware.sh}:
 PostgreSQL        & 12007 & \texttt{svc/postgres:5432} \\
 Artemis AMQP~1.0  & 12008 & \texttt{svc/artemis:61616} \\
 Artemis console   & 12009 & \texttt{svc/artemis:8161} \\
+SearXNG           & 12010 & \texttt{svc/searxng:8080} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -278,19 +288,10 @@ Workflow JSON files under \texttt{loop/workflows/} reference the checkpoint
 by filename. Update \texttt{config.yaml} if the filename differs from the
 workflow default.
 
-\subsubsection{AI artifact detector}
-
-\begin{lstlisting}[style=shell]
-cd $SOXHLET_ROOT/loop/scorers
-source venv/bin/activate
-python - <<'EOF'
-from huggingface_hub import snapshot_download
-snapshot_download(
-    repo_id="umm-maybe/AI-image-detector",
-    local_dir="models/artifact-detector"
-)
-EOF
-\end{lstlisting}
+The SD~1.5 checkpoint is configured under \texttt{models.sd15} in
+\texttt{config.yaml} and downloaded by \texttt{make models}. If a checkpoint
+name is not configured, the pipeline falls back to the first checkpoint that
+ComfyUI reports as installed.
 
 \subsubsection{VLM scorer}
 
@@ -299,21 +300,22 @@ Model selection is configured in \texttt{config.yaml} under \texttt{models.vlm}.
 
 \subsubsection{Tactical LLM}
 
-Ultra-sparse MoE, served by \texttt{mlx\_lm.server} on port 12001
+Sparse MoE (35B total, $\sim$3B active), served by \texttt{mlx\_lm.server}
+on macOS or \texttt{llama\_cpp.server} (GGUF) on Linux/Windows, on port 12001
 (OpenAI-compatible API). Model selection is configured in \texttt{config.yaml}
-under \texttt{tactical.model}. Must fit in unified memory alongside the rest of
-the Loop super-component ($\approx$50\,GB headroom on 96\,GB). Thinking mode is
-controlled per-request via \texttt{/think} / \texttt{/no\_think} system prompt
-prefix --- off by default, enabled only for borderline decisions.
+under \texttt{tactical.model}. It must fit in memory alongside the rest of the
+Loop super-component. Thinking mode is controlled per request by a
+\texttt{/think} or \texttt{/no\_think} suffix that the pipeline appends to the
+last user message; it is off by default.
 
 \subsubsection{Strategic LLM}
 
-Ultra-sparse MoE, full bf16 precision; \texttt{mlx\_lm.server} demand-pages
-inactive expert arrays from SSD. Served on port 12005. Model selection is
-configured in \texttt{config.yaml} under \texttt{strategic.model}. Runs only
-while the Loop super-component is stopped, so the full unified memory is
-available. Thinking mode always on (\texttt{/think} prefix). \texttt{make
-models} downloads the configured model automatically.
+Larger MoE (122B total, $\sim$10B active), full bf16 precision;
+\texttt{mlx\_lm.server} demand-pages inactive expert arrays from SSD. Served
+on port 12005. Model selection is configured in \texttt{config.yaml} under
+\texttt{strategic.model}. It runs only while the Loop super-component is
+stopped, so the full unified memory is available. \texttt{make models}
+downloads the configured model automatically.
 
 \subsection{ComfyUI}
 
@@ -344,7 +346,9 @@ v0.1.0-alpha/groundingdino_swint_ogc.pth"
 
 \subsection{Configuration}
 
-Copy the default template into \texttt{config.yaml}:
+Create \texttt{config.yaml} from the version-controlled template
+\texttt{config.yaml.default}. Make changes in the template if they should
+persist; \texttt{config.yaml} is the runtime copy read by every component.
 
 \begin{lstlisting}[style=shell]
 make config-default
@@ -373,13 +377,15 @@ database:
   password: pipeline
 
 thresholds:
-  clip: 0.25
-  artifact: 0.50
+  clip: 0.15            # Scorer-level reject gate (coarse category check)
 
 tactical:
   model:
     server_url: http://localhost:12001/v1
     model_name: default
+  decisions:
+    accept_vlm_mean_min: 7.0   # reported to the agent as accept thresholds
+    accept_clip_min: 0.20
 
 strategic:
   model:
@@ -411,7 +417,8 @@ against the pipeline sources.
 % ============================================================
 
 \begin{center}
-\begin{tabular}{lll}
+\small
+\begin{tabular}{@{}p{2.9cm}p{5.6cm}p{6.4cm}@{}}
 \toprule
 \textbf{Layer} & \textbf{Technology} & \textbf{Rationale} \\
 \midrule
@@ -419,10 +426,11 @@ Message broker    & ActiveMQ Artemis (AMQP~1.0)             & Native AMQP~1.0; K
 Operational state & PostgreSQL + pgvector (K3s)             & Relational + vector queries; Flyway migrations \\
 Image generation  & ComfyUI (any checkpoint)                & Workflow-based; SD~1.5/SDXL/Flux; LoRA injection \\
 Holistic scoring  & VLM scorer --- mlx-vlm (macOS) / llama.cpp (Linux) & Fast local VLM; thinking always suppressed \\
-Tactical LLM      & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Ultra-sparse MoE; fits alongside loop; thinking largely off \\
-Strategic LLM     & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Larger MoE; bf16; thinking always on \\
+Tactical LLM      & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Sparse MoE; drives the conversation agent; thinking off by default \\
+Strategic LLM     & mlx\_lm.server (macOS) / llama.cpp (Linux)          & Larger MoE; bf16; runs only while Loop is stopped \\
+Web search        & SearXNG (K3s)                           & Self-hosted; backs the agent's \texttt{search\_web} tool \\
 Pipeline / UI     & Spring Boot + JMS + WebSocket           & All pipeline logic; REST + WebSocket UI \\
-Scorer sidecars   & Python (FastAPI + uvicorn)              & HTTP services; no broker dependency \\
+Scorer sidecars   & Python (FastAPI + uvicorn)              & CLIP and VLM HTTP services; no broker dependency \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -434,95 +442,165 @@ Scorer sidecars   & Python (FastAPI + uvicorn)              & HTTP services; no 
 \subsection{Design}
 
 The Spring Boot pipeline is the sole message-driven component. It contains
-four internal workers, each responsible for a distinct phase of the loop:
+the following internal components:
 
 \begin{description}
   \item[\texttt{ComfyUiWorker}] Listens on \texttt{loop.generate},
-        \texttt{loop.retry}, and \texttt{loop.inpaint}. Submits the workflow
-        to ComfyUI via HTTP/WebSocket. On completion publishes to
-        \texttt{loop.generated} and fires an \texttt{image\_ready} WebSocket
-        event via \texttt{GalleryBroadcastService}.
-  \item[\texttt{Scorer}] Listens on \texttt{loop.generated}. Calls the three
-        scorer sidecars sequentially via HTTP. Applies two-level threshold logic
-        in Java (CLIP score, then artifact confidence). Records results in
-        PostgreSQL. Publishes passing candidates to \texttt{loop.verdicts} with
-        full VLM dimension scores, issues, and recommendations; rejected images
-        are written to PostgreSQL but not published.
-  \item[\texttt{TacticalLlmCaller}] Listens on \texttt{loop.verdicts}. Runs
-        a full agentic loop: builds context from PostgreSQL, calls the tactical
-        LLM server with tool definitions (\texttt{analyze\_image} via VLM
-        sidecar), and handles the decision. Retry decisions (and inpaint decisions,
-        which are downgraded to retry) publish to \texttt{loop.retry}. Accept writes
-        to PostgreSQL. Escalate writes a \texttt{pipeline\_events} row and
-        shuts down the Loop cleanly. Fires \texttt{decision} events via
-        \texttt{GalleryBroadcastService}.
-  \item[\texttt{GalleryBroadcastService}] In-process WebSocket broadcast.
-        Called directly by \texttt{ComfyUiWorker} and
-        \texttt{TacticalLlmCaller}. No broker involvement.
+        \texttt{loop.retry}, and \texttt{loop.inpaint}. Patches the workflow
+        (checkpoint, LoRAs, parameters, randomised seed, and any graph
+        operations), submits it to ComfyUI via HTTP, and waits for completion
+        over WebSocket. The output image is recorded as a \texttt{file://}
+        URI pointing into the ComfyUI output directory. On completion it
+        publishes to \texttt{loop.generated} and fires an \texttt{image\_ready}
+        WebSocket event via \texttt{GalleryBroadcastService}.
+  \item[\texttt{Scorer}] Listens on \texttt{loop.generated}, stages the
+        message in \texttt{pending\_scorings}, and processes staged rows from
+        a 2-second polling loop. Calls the CLIP and VLM scorer sidecars
+        sequentially via HTTP, computes the north-star similarity, and applies
+        a single threshold gate in Java (CLIP score). Records results in
+        PostgreSQL. Publishes passing candidates to \texttt{loop.verdicts}
+        with the CLIP score, VLM dimension scores, issues, and
+        recommendations; rejected images are written to PostgreSQL but not
+        published.
+  \item[\texttt{ConversationAgentManager}] Owns one persistent
+        \texttt{ConversationAgent} per conversation, created lazily on the
+        first event and run on a virtual thread. Routes user chat messages to
+        the right agent. Listens on \texttt{loop.verdicts} and stages each
+        verdict in \texttt{pending\_decisions} (crash-recovery record,
+        cleared when the agent accepts or gives up on the image); it does
+        \emph{not} wake the agent, which collects results itself (see
+        below). Also restarts the
+        tactical LLM server if a model call times out.
+  \item[\texttt{ConversationAgent}] The decision-maker. Runs an agentic
+        reasoning loop (at most 50 model calls per user turn) against the
+        tactical LLM. It builds its context from PostgreSQL (chat history,
+        conversation memory, north star, session direction, taste synthesis,
+        available workflows, and the accept thresholds from
+        \texttt{config.yaml}) and calls tools to act. Tools are described in
+        Section~\ref{sec:agent}.
+  \item[\texttt{GalleryBroadcastService}] In-process WebSocket broadcast of
+        \texttt{image\_ready} and \texttt{decision} events. No broker
+        involvement.
+  \item[\texttt{ChatBroadcastService}] In-process WebSocket delivery of chat
+        output (\texttt{chunk}, \texttt{done}, \texttt{progress},
+        \texttt{error}, \texttt{conv\_renamed}) to browsers subscribed to a
+        conversation.
 \end{description}
 
-The three scorer sidecars (\texttt{clip\_scorer.py},
-\texttt{artifact\_scorer.py}, \texttt{vlm\_scorer.py}) are stateless HTTP
-services. They hold their model weights in memory but have no connection to
-the message broker.
+The two scorer sidecars (\texttt{clip\_scorer.py}, \texttt{vlm\_scorer.py})
+are stateless HTTP services. They hold their model weights in memory but have
+no connection to the message broker. The earlier AI-artifact detector has been
+removed from the pipeline.
+
+\subsection{The Conversation Agent}
+\label{sec:agent}
+
+A turn begins when the operator sends a chat message. The agent calls the LLM
+with a tool schema and executes the tool calls it returns until the model
+emits a final JSON decision object.
+
+\begin{description}
+  \item[Tools] \texttt{get\_available\_models},
+        \texttt{get\_workflow}, \texttt{validate\_workflow},
+        \texttt{submit\_generation}, \texttt{wait\_for\_result},
+        \texttt{analyze\_image} (free-form question to the VLM sidecar's
+        \texttt{/analyze} endpoint), \texttt{search\_web} (SearXNG),
+        \texttt{install\_model} and \texttt{wait\_for\_download},
+        \texttt{check\_system\_status}, \texttt{get\_system\_prompt}, and
+        \texttt{update\_system\_prompt}.
+  \item[Generation] \texttt{submit\_generation} publishes a message to
+        \texttt{loop.generate} and returns an \texttt{image\_uuid}. The agent
+        then calls \texttt{wait\_for\_result}, which polls the \texttt{images}
+        table every 15 seconds (up to 10 minutes) until the scored row
+        appears, or reports a failure if the job has vanished from all
+        pipeline staging tables. Rejected and candidate images are both
+        returned, with the verdict and rejection reason. A retry is
+        simply another \texttt{submit\_generation} call with a revised prompt;
+        the agent is not permitted to resubmit an identical prompt within a
+        turn.
+  \item[Final decisions] \texttt{accept} (marks the image
+        \texttt{accepted}, clears the staging row, and fires a
+        \texttt{decision} event), \texttt{give\_up}, \texttt{await\_input}
+        (reply to the operator and wait), and \texttt{escalate} (shut the
+        pipeline down so strategic mode can take over).
+  \item[Guards] The pipeline enforces behaviour that the model cannot be
+        trusted to follow on its own: on the first turn it injects a
+        requirement to ask about visual style unless the user already gave
+        one; \texttt{install\_model} is refused unless the operator approved
+        a prior install proposal in an earlier message; \texttt{search\_web}
+        is capped at five calls per turn; repeated identical tool calls are
+        detected, and after five detections the agent is forced to a terminal
+        decision; and generation is blocked when no checkpoints are installed,
+        with the error fed back to the model for self-diagnosis.
+  \item[Housekeeping] After each turn the agent auto-titles the conversation
+        (a \texttt{conv\_renamed} event) and, on a background virtual thread,
+        updates the per-conversation memory stored in
+        \texttt{conversation\_memory}. The agent can also record a
+        conversation-specific VLM evaluation prompt in
+        \texttt{session\_vlm\_prompts}, which the \texttt{Scorer} passes to the
+        VLM sidecar for later images.
+\end{description}
 
 \subsection{Component Diagram}
 
 \begin{center}
-\begin{tikzpicture}[node distance=0.9cm and 1.6cm]
-  % Browser
-  \node[component] (browser) {Browser};
+\begin{tikzpicture}[x=1cm,y=1cm]
+  % Pipeline column
+  \node[component] (comfyworker) at (5.2,6.0) {ComfyUiWorker};
+  \node[component] (scorer)      at (5.2,4.0) {Scorer};
+  \node[component] (agent)       at (5.2,2.0) {ConversationAgent};
+  \node[component] (gallery)     at (5.2,0.0) {Gallery/ChatBroadcast};
 
-  % Spring Boot pipeline box
-  \node[component,right=2.4cm of browser,yshift=2.0cm] (comfyworker) {ComfyUiWorker};
-  \node[component,below=0.5cm of comfyworker] (scorer) {Scorer};
-  \node[component,below=0.5cm of scorer] (tactical) {TacticalLlmCaller};
-  \node[component,below=0.5cm of tactical] (gallery) {GalleryBroadcast};
+  % Left column
+  \node[component] (artemis) at (0,6.0) {Artemis};
+  \node[component] (browser) at (0,0.0) {Browser};
 
-  % External services
-  \node[component,right=2.4cm of comfyworker] (comfyui) {ComfyUI};
-  \node[component,right=2.4cm of scorer,yshift=1.0cm]  (clip)     {clip\_scorer};
-  \node[component,right=2.4cm of scorer]               (artifact) {artifact\_scorer};
-  \node[component,right=2.4cm of scorer,yshift=-1.0cm] (vlm)      {vlm\_scorer};
-  \node[component,right=2.4cm of tactical] (llmserver) {mlx\_lm server};
+  % External services (right column)
+  \node[component] (comfyui)   at (10.6,6.0) {ComfyUI};
+  \node[component] (clip)      at (10.6,4.6) {clip\_scorer};
+  \node[component] (vlm)       at (10.6,3.4) {vlm\_scorer};
+  \node[component] (llmserver) at (10.6,2.0) {mlx\_lm server};
+  \node[component] (searx)     at (10.6,0.6) {SearXNG};
 
-  % Stores
-  \node[store,below=1.4cm of gallery]  (postgres)  {PostgreSQL};
-  \node[component,left=2.4cm of comfyworker,yshift=-0.8cm] (artemis) {Artemis};
+  % Store
+  \node[store] (postgres) at (5.2,-3.3) {PostgreSQL};
 
-  % Fit box around pipeline internals
   \begin{scope}[on background layer]
-    \node[draw=black,dashed,rounded corners=5pt,fill=gray!5,
-      fit=(comfyworker)(scorer)(tactical)(gallery),
-      label=above:\small\textit{Spring Boot pipeline}] {};
+    \node[draw=black,dashed,rounded corners=5pt,fill=gray!5,inner sep=8pt,
+      fit=(comfyworker)(scorer)(agent)(gallery),
+      label=above:\small\textit{Spring Boot pipeline}] (box) {};
   \end{scope}
 
   % Broker flows (AMQP)
-  \draw[arrow] (artemis)    -- node[lbl,above] {loop.generate} (comfyworker);
-  \draw[arrow] (comfyworker) .. controls +(left:1.5cm) and +(left:1.5cm) .. node[lbl,left] {loop.generated} (scorer);
-  \draw[arrow] (scorer)     .. controls +(left:1.5cm) and +(left:1.5cm) .. node[lbl,left] {loop.verdicts} (tactical);
-  \draw[arrow] (tactical)   .. controls +(left:2cm) and +(left:2cm) .. node[lbl,left,xshift=-4mm] {loop.retry} (comfyworker);
+  \draw[arrow] (artemis) -- node[lbl,above] {loop.generate} (comfyworker.west |- artemis);
+  \draw[arrow] (comfyworker.south west) to[out=270,in=90,looseness=1.2]
+        node[lbl,left,fill=white,inner sep=1pt,pos=0.5] {loop.generated} (scorer.north west);
+  \draw[arrow] (scorer.south west) to[out=270,in=90,looseness=1.2]
+        node[lbl,left,fill=white,inner sep=1pt,pos=0.5] {loop.verdicts} (agent.north west);
+  \draw[arrow] (agent.south west) -| node[lbl,above,pos=0.2] {loop.generate} (artemis.south);
 
   % HTTP flows
-  \draw[arrow,dashed] (comfyworker) -- node[lbl,above] {HTTP/WS} (comfyui);
-  \draw[arrow,dashed] (scorer) -- node[lbl,above,xshift=2mm] {HTTP} (clip);
-  \draw[arrow,dashed] (scorer) -- node[lbl,above] {HTTP} (artifact);
-  \draw[arrow,dashed] (scorer) -- node[lbl,above,xshift=2mm] {HTTP} (vlm);
-  \draw[arrow,dashed] (tactical) -- node[lbl,above] {HTTP} (llmserver);
-  \draw[arrow,dashed] (tactical) .. controls +(right:1.4cm) and +(left:1.4cm) .. node[lbl,above,xshift=3mm] {/analyze} (vlm);
+  \draw[arrow,dashed] (comfyworker.east) -- node[lbl,above] {HTTP/WS} (comfyui.west);
+  \draw[arrow,dashed] (scorer.east) -- node[lbl,above,pos=0.75] {HTTP} (clip.west);
+  \draw[arrow,dashed] (scorer.east) -- node[lbl,above,pos=0.55,sloped] {HTTP} (vlm.north west);
+  \draw[arrow,dashed] (agent.east) -- node[lbl,above,pos=0.6] {HTTP} (llmserver.west);
+  \draw[arrow,dashed] (agent.east) -- node[lbl,above,pos=0.5,sloped] {/analyze} (vlm.south west);
+  \draw[arrow,dashed] (agent.east) -- node[lbl,below,pos=0.75,sloped] {HTTP} (searx.west);
 
   % PostgreSQL
-  \draw[arrow,dashed] (scorer) -- (postgres);
-  \draw[arrow,dashed] (tactical) -- (postgres);
+  \draw[arrow,dashed] (box.south) -- (postgres.north);
 
   % WebSocket to browser
-  \draw[arrow,dashed] (gallery) -- node[lbl,below] {WebSocket} (browser);
+  \draw[arrow,dashed] (gallery.west) -- node[lbl,above] {WebSocket} (browser.east);
 \end{tikzpicture}
 \end{center}
 
 Solid arrows are AMQP~1.0 message flows (via Artemis). Dashed arrows are
-HTTP calls or direct in-process calls. All scoring results and decisions are
-written to PostgreSQL.
+HTTP calls or direct in-process calls. The agent publishes new generation
+requests to \texttt{loop.generate} (via \texttt{submit\_generation}) and
+reads scoring results by polling PostgreSQL; \texttt{ConversationAgentManager}
+consumes \texttt{loop.verdicts} only to stage a recovery record. All scoring
+results and decisions are written to PostgreSQL.
 
 % ============================================================
 \section{Address and Queue Topology}
@@ -537,128 +615,127 @@ to browsers is handled in-process by \texttt{GalleryBroadcastService}.
 \toprule
 \textbf{Address} & \textbf{Protocol} & \textbf{Publisher} & \textbf{Consumer} \\
 \midrule
-\texttt{loop.generate}  & AMQP~1.0 & WorkflowController, ChatWsHandler & ComfyUiWorker \\
+\texttt{loop.generate}  & AMQP~1.0 & WorkflowController, ConversationAgent & ComfyUiWorker \\
 \texttt{loop.generated} & AMQP~1.0 & ComfyUiWorker                     & Scorer \\
-\texttt{loop.verdicts}  & AMQP~1.0 & Scorer (candidates only)          & TacticalLlmCaller \\
-\texttt{loop.retry}     & AMQP~1.0 & TacticalLlmCaller                 & ComfyUiWorker \\
-\texttt{loop.inpaint}   & AMQP~1.0 & (none — not implemented)          & ComfyUiWorker \\
+\texttt{loop.verdicts}  & AMQP~1.0 & Scorer (candidates only)          & ConversationAgentManager \\
+\texttt{loop.retry}     & AMQP~1.0 & (none --- unused)                 & ComfyUiWorker \\
+\texttt{loop.inpaint}   & AMQP~1.0 & (none --- not implemented)        & ComfyUiWorker \\
 \texttt{pipeline.dead}  & AMQP~1.0 & (DLX from all queues)             & (none; Artemis console) \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 Images rejected by the cascade threshold logic are written to PostgreSQL
-with \texttt{verdict = 'rejected'} and a \texttt{rejection\_reason} field
-(\texttt{clip\_threshold} or \texttt{artifact\_threshold}) but are not
-published to any queue.
-The \texttt{loop.retry} address carries the same JSON schema as
-\texttt{loop.generate} with revised prompt / workflow params.
-\texttt{loop.inpaint} is registered but receives no messages (not yet implemented).
+with \texttt{verdict = 'rejected'} and \texttt{rejection\_reason =
+clip\_threshold} but are not published to any queue.
+Retries no longer use a dedicated address: the agent submits a revised prompt
+as an ordinary new request on \texttt{loop.generate}. \texttt{loop.retry} and
+\texttt{loop.inpaint} remain registered, and \texttt{ComfyUiWorker} still
+listens on them, but nothing currently publishes to either (inpainting is not
+implemented).
 
 % ============================================================
 \section{Data Flow}
 % ============================================================
 
 \begin{enumerate}
-  \item The operator opens the browser UI at \texttt{http://localhost:12000}.
-        They create a conversation and workflow via the REST API (Spring Boot
-        pipeline writes to PostgreSQL). Clicking \textbf{Generate} causes
-        \texttt{WorkflowController} to publish a generation request to
+  \item The operator opens the browser UI at \texttt{http://localhost:12000}
+        and creates a conversation (\texttt{POST /session/start}). The
+        browser subscribes to that conversation's chat stream over
+        \texttt{/ws/chat} and sends the first message. \texttt{ChatWsHandler}
+        stores it in \texttt{chat\_messages} and dispatches it to the
+        conversation's \texttt{ConversationAgent}.
+
+  \item The agent assembles its prompt (system prompt, conversation memory,
+        recent chat history, and the current-context block) and runs its
+        reasoning loop. It typically asks about visual style, inspects
+        installed models, optionally searches the web or proposes a model
+        install, then calls \texttt{submit\_generation}. On the first
+        submission for a conversation the agent creates a workflow and a
+        \texttt{budget} row (3~retries, 2~inpaints) in PostgreSQL.
+        Operators may alternatively start a run explicitly through
+        \texttt{WorkflowController}.
+
+  \item \texttt{submit\_generation} publishes a request to
         \texttt{loop.generate} carrying the \texttt{workflow\_id},
-        \texttt{conversation\_id}, \texttt{session\_uuid}, and prompt.
+        \texttt{conversation\_id}, \texttt{session\_uuid}, prompt, and any
+        model, LoRA, parameter, or graph-operation overrides. The agent
+        immediately calls \texttt{wait\_for\_result}.
 
-  \item \texttt{ComfyUiWorker} receives the \texttt{loop.generate} message,
-        inserts a \texttt{pending\_generations} row (Narayana JTA), submits
-        the ComfyUI workflow via HTTP, and polls for completion via WebSocket.
+  \item \texttt{ComfyUiWorker} receives the message, inserts a
+        \texttt{pending\_generations} row (Narayana JTA), patches and submits
+        the ComfyUI workflow via HTTP, and waits for completion via
+        WebSocket. On completion it publishes to \texttt{loop.generated} and
+        calls \texttt{GalleryBroadcastService} to push an \texttt{image\_ready}
+        event to the browser.
 
-  \item On completion, \texttt{ComfyUiWorker} publishes to
-        \texttt{loop.generated} and calls \texttt{GalleryBroadcastService}
-        to push an \texttt{image\_ready} WebSocket event to the browser.
-
-  \item \texttt{Scorer} receives from \texttt{loop.generated} and calls all
-        three scorer sidecars sequentially via HTTP:
+  \item \texttt{Scorer} receives from \texttt{loop.generated}, stages the
+        message, and calls the sidecars sequentially via HTTP:
         \begin{itemize}
-          \item \texttt{POST http://localhost:12002/score} (CLIP scorer)
-          \item \texttt{POST http://localhost:12003/score} (artifact scorer)
-          \item \texttt{POST http://localhost:12004/score} (VLM scorer)
+          \item \texttt{POST http://localhost:12002/score} (CLIP scorer; returns
+                the CLIP score and image embedding)
+          \item \texttt{POST http://localhost:12004/score} (VLM scorer; uses the
+                conversation's custom evaluation prompt if one is recorded)
         \end{itemize}
-        It also queries PostgreSQL for the active north star embedding and
+        It then queries PostgreSQL for the active north star embedding and
         computes a cosine similarity score via the pgvector extension
         (\texttt{north\_star\_similarity}).
 
-  \item Threshold evaluation in \texttt{Scorer.java}:
-    \begin{itemize}
-      \item CLIP score below \texttt{scoring.clip-threshold}: write rejected
-            record to PostgreSQL with \texttt{rejection\_reason = clip\_threshold}; stop.
-      \item Artifact confidence above \texttt{scoring.artifact-threshold}: same,
-            \texttt{rejection\_reason = artifact\_threshold}; stop.
-      \item Both within bounds: write candidate record to PostgreSQL, publish
-            to \texttt{loop.verdicts} with full scorer results. VLM scores are
-            always forwarded --- the tactical LLM decides what to do with them.
-    \end{itemize}
+  \item Threshold evaluation in \texttt{Scorer.java}: if the CLIP score is
+        below \texttt{scoring.clip-threshold}, the image is written with
+        \texttt{verdict = rejected} and \texttt{rejection\_reason =
+        clip\_threshold} and the flow stops. Otherwise the image is written as
+        a \texttt{candidate} and published to \texttt{loop.verdicts} with the
+        full scorer results. VLM scores are always forwarded --- the agent
+        decides what to do with them.
 
-  \item \texttt{TacticalLlmCaller} receives the verdict from
-        \texttt{loop.verdicts}, loads conversation context from PostgreSQL
-        (recent chat messages, feedback, north star, session direction), and
-        runs the agentic decision loop:
-    \begin{enumerate}
-      \item Builds system prompt (context + north star + taste synthesis).
-      \item Calls \texttt{mlx\_lm.server} at port 12001 with tool definitions
-            (\texttt{analyze\_image}). Thinking mode is \textbf{off by default}
-            (\texttt{/no\_think}); it is enabled only for genuinely borderline
-            images (VLM mean 4.5--7.5 \textit{and} CLIP $\geq$ 0.20) where
-            extended reasoning could change the outcome.
-      \item If the LLM emits \texttt{analyze\_image} tool calls: executes
-            \texttt{POST http://localhost:12004/analyze} and appends results.
-      \item Re-prompts until the LLM emits a final decision JSON or the tool
-            iteration cap is reached. A first-pass \texttt{escalate} with
-            thinking off triggers a second pass with thinking enabled.
-    \end{enumerate}
+  \item \texttt{ConversationAgentManager} receives the verdict and inserts it
+        into \texttt{pending\_decisions}. Independently, the agent's
+        \texttt{wait\_for\_result} call finds the scored \texttt{images} row
+        and returns a \texttt{[SCORING RESULT]} block (verdict and rejection
+        reason, CLIP score, north-star similarity, VLM dimension scores,
+        issues, recommendations, and remaining retry/inpaint budget). The same
+        block is also saved to the chat history. A CLIP-rejected image is
+        reported in the same way, so the agent can adjust the prompt.
 
-  \item Decision handling in \texttt{TacticalLlmCaller}:
+  \item The agent may call \texttt{analyze\_image} to put targeted questions
+        to the VLM sidecar (\texttt{POST http://localhost:12004/analyze}),
+        then decides:
     \begin{description}
-      \item[\texttt{accept}] Writes accepted image record to PostgreSQL.
-            Fires \texttt{decision} WebSocket event via
-            \texttt{GalleryBroadcastService}.
-      \item[\texttt{retry}] Publishes to \texttt{loop.retry} with revised
-            prompt and/or workflow params. Increments retry counter in
-            PostgreSQL budget table.
-      \item[\texttt{inpaint}] Not yet implemented. \texttt{TacticalLlmCaller}
-            downgrades to \texttt{retry} and publishes to \texttt{loop.retry}.
-      \item[\texttt{give\_up}] Writes give-up record to PostgreSQL. No further
-            messages published.
-      \item[\texttt{escalate}] Writes a \texttt{pipeline\_events} row
-            (\texttt{type = 'mode\_switch\_requested'}) and calls
-            \texttt{SpringApplication.exit()} to shut down the Loop cleanly.
-            If \texttt{loop.sh} was started with \texttt{--auto-escalate}, the
-            background monitor detects the pipeline exit, finds the pending
-            escalation in \texttt{pipeline\_events}, and starts
-            \texttt{strategic.sh} automatically. Without that flag the operator
-            starts \texttt{strategic.sh} manually; either way,
-            \texttt{StrategicLlmCaller} auto-detects the pending escalation.
+      \item[\texttt{accept}] Marks the image \texttt{accepted}, deletes its
+            \texttt{pending\_decisions} row, and fires a \texttt{decision}
+            event via \texttt{GalleryBroadcastService}. The agent's reply is
+            streamed to the chat panel.
+      \item[retry] Not a distinct decision: the agent calls
+            \texttt{submit\_generation} again with a revised prompt (return
+            to step~3).
+      \item[\texttt{give\_up}] Marks the image \texttt{give\_up} and clears
+            the staging row. No further messages are published.
+      \item[\texttt{await\_input}] Replies to the operator and waits for the
+            next chat message.
+      \item[\texttt{escalate}] Calls \texttt{SpringApplication.exit()} to shut
+            down the Loop cleanly. See the note on escalation hand-off in
+            Section~\ref{sec:ops}.
     \end{description}
 \end{enumerate}
 
-\subsection{Cancel Flow (threshold cascade)}
+\subsection{Threshold Gate}
 
 \begin{center}
 \begin{tikzpicture}[node distance=0.7cm]
   \node[component] (clip) {CLIP score};
   \node[component,below=of clip] (clipcheck) {$<$ threshold?};
-  \node[component,right=2.2cm of clipcheck] (artifact) {Artifact score};
-  \node[component,below=of artifact] (artcheck) {$>$ threshold?};
-  \node[component,right=2.2cm of artcheck] (candidate) {candidate};
+  \node[component,right=2.2cm of clipcheck] (candidate) {candidate};
   \node[component,left=1.6cm of clipcheck,yshift=-0.8cm] (r1) {rejected};
-  \node[component,left=1.6cm of artcheck,yshift=-0.8cm] (r2) {rejected};
 
   \draw[arrow] (clip) -- (clipcheck);
-  \draw[arrow] (clipcheck) -- node[lbl,above] {no} (artifact);
+  \draw[arrow] (clipcheck) -- node[lbl,above] {no} (candidate);
   \draw[arrow] (clipcheck) -- node[lbl,left] {yes} (r1);
-  \draw[arrow] (artifact) -- (artcheck);
-  \draw[arrow] (artcheck) -- node[lbl,above] {no} (candidate);
-  \draw[arrow] (artcheck) -- node[lbl,left] {yes} (r2);
 \end{tikzpicture}
 \end{center}
+
+The CLIP gate is the only automatic rejection. An AI-artifact detector
+previously formed a second stage; it has been removed.
 
 % ============================================================
 \section{Persistence Layer}
@@ -667,8 +744,12 @@ The \texttt{loop.retry} address carries the same JSON schema as
 \subsection{PostgreSQL Schema}
 
 The pipeline uses a Flyway-managed PostgreSQL database with the pgvector
-extension for CLIP embeddings. Schema is applied in migrations V1--V4 under
-\texttt{pipeline/src/main/resources/db/migration/}.
+extension for CLIP embeddings. Schema is applied in migrations V1--V8 under
+\texttt{pipeline/src/main/resources/db/migration/}. Embeddings are stored as
+\texttt{text} in pgvector literal format (\texttt{[f1,f2,\ldots]}) and cast to
+\texttt{vector} at query time, so the schema does not depend on the CLIP
+model's output dimension (V7 resized the columns to 768 for ViT-L/14; V8
+removed the fixed dimension altogether).
 
 \subsubsection{Core tables}
 
@@ -681,16 +762,25 @@ extension for CLIP embeddings. Schema is applied in migrations V1--V4 under
         \texttt{image\_uuid}, \texttt{session\_uuid}, \texttt{sequence\_number},
         \texttt{workflow\_id}, \texttt{conversation\_id}, \texttt{image\_path},
         \texttt{verdict} (candidate $|$ rejected),
-        \texttt{rejection\_reason} (clip\_threshold $|$ artifact\_threshold),
-        \texttt{decision} (accepted $|$ retry $|$ inpaint $|$ give\_up),
-        \texttt{clip\_score}, \texttt{artifact\_score},
-        \texttt{vlm\_scores JSONB}, \texttt{vlm\_issues TEXT[]},
-        \texttt{vlm\_recs TEXT[]},
-        \texttt{embedding vector(512)}, \texttt{north\_star\_similarity float}.
+        \texttt{rejection\_reason} (clip\_threshold),
+        \texttt{decision} (accepted $|$ give\_up),
+        \texttt{clip\_score}, \texttt{vlm\_scores JSONB},
+        \texttt{vlm\_issues TEXT[]}, \texttt{vlm\_recs TEXT[]},
+        \texttt{embedding text}, \texttt{north\_star\_similarity float}.
+        The legacy \texttt{artifact\_score} column remains in the schema but
+        is no longer populated.
   \item[\texttt{budget}] Per-run retry and inpaint budget counters keyed by
         \texttt{session\_uuid}.
   \item[\texttt{chat\_messages}] Chat history between the operator and the
-        tactical LLM, scoped per conversation.
+        conversation agent, scoped per conversation. Scoring results are also
+        appended here so the agent sees them on later turns.
+  \item[\texttt{conversation\_memory}] One row per conversation holding a
+        short LLM-maintained summary (names, descriptions, style preferences,
+        confirmed decisions) that is prepended to the agent's context. Updated
+        in the background after each turn.
+  \item[\texttt{session\_vlm\_prompts}] Per-conversation VLM evaluation prompts
+        recorded by the agent; the most recent is sent to the VLM sidecar by
+        the \texttt{Scorer}.
   \item[\texttt{user\_feedback}] Thumbs up/down ratings with optional comment,
         scoped per image and workflow.
 \end{description}
@@ -703,37 +793,41 @@ transactions, preventing message loss across restarts:
 \begin{description}
   \item[\texttt{pending\_generations}] Written by \texttt{ComfyUiWorker}
         inside the JMS transaction before submitting to ComfyUI. Cleaned up
-        on successful completion.
+        on successful completion, or when ComfyUI rejects the job with a
+        terminal client error (so a bad workflow does not retry forever).
   \item[\texttt{pending\_scorings}] Written by \texttt{Scorer} inside the
-        JMS transaction before calling scorer sidecars.
-  \item[\texttt{pending\_decisions}] Written by \texttt{TacticalLlmCaller}
-        inside the JMS transaction before calling the LLM.
+        JMS transaction on receipt of \texttt{loop.generated}; removed once
+        scoring completes.
+  \item[\texttt{pending\_decisions}] Written by
+        \texttt{ConversationAgentManager} when a verdict arrives on
+        \texttt{loop.verdicts}; removed when the agent accepts or gives up on
+        the image.
 \end{description}
 
 \subsubsection{Strategic context tables}
 
 \begin{description}
-  \item[\texttt{north\_star}] The active creative goal. One row per revision.
-        Superseded rows have \texttt{superseded\_at} set. Contains
-        \texttt{content text} and \texttt{embedding vector(512)} (CLIP text
-        encoding of the north star, used for \texttt{north\_star\_similarity}
-        queries).
-  \item[\texttt{session\_direction}] Tactical guidance for the current
-        workflow run, written by the strategic LLM.
+  \item[\texttt{north\_star}] The active creative goal. One row per revision
+        (written via \texttt{POST /north-star}). Superseded rows have
+        \texttt{superseded\_at} set. Contains \texttt{content text} and
+        \texttt{embedding text} (CLIP text encoding of the north star, used
+        for \texttt{north\_star\_similarity} queries).
+  \item[\texttt{session\_direction}] Guidance for the current workflow run,
+        read into the agent's context block.
   \item[\texttt{taste\_synthesis}] Accumulated aesthetic preferences derived
         from user feedback, written by the tactical LLM via \texttt{TasteService}
         when the feedback count threshold (\texttt{taste.synthesis-threshold},
         default~5) is reached.
-  \item[\texttt{pipeline\_events}] Mode switch signalling. Written by
-        \texttt{TacticalLlmCaller} on \texttt{escalate} decision
-        (\texttt{type = 'mode\_switch\_requested'}). Read by the
-        orchestration layer (\texttt{loop.sh} monitor or the operator) to
-        decide when to start the Strategic super-component.
+  \item[\texttt{pipeline\_events}] Mode-switch signalling
+        (\texttt{type = 'mode\_switch\_requested'}), read by the
+        \texttt{loop.sh} escalation monitor. See the note on escalation
+        hand-off in Section~\ref{sec:ops}.
 \end{description}
 
 \subsection{Conversation and Workflow Hierarchy}
 
-The data model is a four-level hierarchy:
+The data model is a four-level hierarchy. The agent creates the workflow and
+run implicitly the first time it submits a generation for a conversation:
 
 \[
 \texttt{conversation} \;\to\; \texttt{workflow} \;\to\; \texttt{run (session\_uuid)} \;\to\; \texttt{image\_uuid}
@@ -762,18 +856,23 @@ pipeline at \texttt{http://localhost:12000}.
 \subsection{REST Endpoints}
 
 \begin{center}
-\begin{tabular}{lll}
+\small
+\begin{tabular}{@{}p{1.7cm}p{5.4cm}p{7.8cm}@{}}
 \toprule
 \textbf{Method} & \textbf{Path} & \textbf{Description} \\
 \midrule
 \texttt{GET}  & \texttt{/}                                    & Single-page application (index.html) \\
+\texttt{GET}  & \texttt{/strategic/}                          & Strategic-mode page (static) \\
+\texttt{GET}  & \texttt{/conversations}                        & List non-archived conversations with their workflows \\
 \texttt{POST} & \texttt{/session/start}                        & Create a conversation \\
-\texttt{POST} & \texttt{/conversations/\{id\}/cancel}          & Cancel a conversation (stops new decisions) \\
+\texttt{PATCH}  & \texttt{/conversations/\{id\}}               & Rename a conversation \\
+\texttt{DELETE} & \texttt{/conversations/\{id\}}               & Archive a conversation \\
+\texttt{POST} & \texttt{/conversations/\{id\}/cancel}          & Mark a conversation cancelled \\
 \texttt{POST} & \texttt{/workflow/new}                         & Create a workflow and first run \\
 \texttt{POST} & \texttt{/workflow/\{id\}/resume}      & Resume a workflow (new run) \\
 \texttt{POST} & \texttt{/workflow/\{id\}/start-run}   & Publish a \texttt{loop.generate} message \\
 \texttt{POST} & \texttt{/feedback}                    & Record thumbs up/down for an image \\
-\texttt{GET}  & \texttt{/history}                     & Recent chat and feedback for a workflow \\
+\texttt{GET}  & \texttt{/history}                     & Recent chat and feedback (\texttt{conversation\_id}, optional \texttt{workflow\_id}) \\
 \texttt{GET}  & \texttt{/image/\{uuid\}}              & Serve a generated image from disk \\
 \texttt{POST} & \texttt{/north-star}                  & Write a new north star directly \\
 \bottomrule
@@ -786,13 +885,17 @@ pipeline at \texttt{http://localhost:12000}.
   \item[\texttt{/ws/gallery}] Gallery push. \texttt{GalleryBroadcastService}
         forwards two event types directly from Java to all connected browsers:
         \texttt{image\_ready} (emitted by \texttt{ComfyUiWorker}) and
-        \texttt{decision} (emitted by \texttt{TacticalLlmCaller}). No broker
+        \texttt{decision} (emitted by \texttt{ConversationAgent}). No broker
         subscription is involved.
-  \item[\texttt{/ws/chat}] Bidirectional streaming chat with the tactical LLM.
-        Browser sends \texttt{\{conversation\_id, workflow\_id, message\}};
-        server streams back \texttt{\{type:"chunk", text:"...\}$\ldots$\{type:"done"\}}.
-        Each exchange is stored in \texttt{chat\_messages} so the tactical LLM
-        can retrieve operator intent at decision time.
+  \item[\texttt{/ws/chat}] Bidirectional chat with the conversation agent.
+        The browser first sends \texttt{\{type:"subscribe",
+        conversation\_id\}} to receive a conversation's events, then
+        \texttt{\{conversation\_id, message\}} for each user message. The
+        server pushes \texttt{chunk} (reply text), \texttt{done} (end of turn),
+        \texttt{progress} (status text during long tool calls),
+        \texttt{error}, and \texttt{conv\_renamed} (auto-generated title)
+        events, each tagged with its \texttt{conversation\_id}. Each exchange
+        is stored in \texttt{chat\_messages}.
 \end{description}
 
 % ============================================================
@@ -808,8 +911,10 @@ on startup.
 
 The three pending-work tables (\texttt{pending\_generations},
 \texttt{pending\_scorings}, \texttt{pending\_decisions}) act as durable
-staging: each worker inserts a row in the JTA transaction. On restart, the
-pipeline can detect and resume in-flight work.
+staging: each consumer inserts a row in the JTA transaction. On restart,
+\texttt{ComfyUiWorker} and \texttt{Scorer} resume in-flight work from their
+polling loops; \texttt{pending\_decisions} is a recovery record that the
+agent clears when it accepts or gives up on an image.
 
 \subsection{Dead Letter Exchange}
 
@@ -819,68 +924,78 @@ review via the Artemis management console at \texttt{http://localhost:12009}.
 
 % ============================================================
 \section{Operations}
+\label{sec:ops}
 % ============================================================
 
 \subsection{Starting the Pipeline}
 
+\texttt{soxhlet.sh} is the single entry point for operating the system.
+Middleware (Artemis, PostgreSQL, SearXNG) is always managed by it, and exactly
+one of two modes runs at a time: \emph{loop} (image generation) or
+\emph{strategic} (strategic LLM only).
+
 \begin{lstlisting}[style=shell]
-# Start middleware first (K3s workloads + port-forwards)
-$SOXHLET_ROOT/middleware.sh start
-
-# Start the Loop super-component
-$SOXHLET_ROOT/loop.sh start
-
-# Or with autonomous escalation handoff enabled:
-$SOXHLET_ROOT/loop.sh start --auto-escalate
+$SOXHLET_ROOT/soxhlet.sh start             # middleware + loop mode
+$SOXHLET_ROOT/soxhlet.sh start strategic   # middleware + strategic mode
+$SOXHLET_ROOT/soxhlet.sh status            # table of component states
+$SOXHLET_ROOT/soxhlet.sh health            # exits 0 only if all healthy
+$SOXHLET_ROOT/soxhlet.sh restart [--all]   # restart active mode (and middleware)
+$SOXHLET_ROOT/soxhlet.sh stop [--all]      # stop active mode (and middleware)
+$SOXHLET_ROOT/soxhlet.sh repair artemis    # clear lock dir, restart Artemis pod
 \end{lstlisting}
 
-The optional \texttt{--auto-escalate} flag forks a background monitor after
-startup. When the pipeline exits due to a tactical \texttt{escalate} decision,
-the monitor finds the pending \texttt{pipeline\_events} row and starts
-\texttt{strategic.sh} without operator intervention. Without this flag,
-\texttt{loop.sh start} returns after all components are healthy and the
-operator controls the escalation handoff manually. The flag is intentionally
-per-invocation: there is no persistent auto-escalation state, which prevents
-runaway mode-switch cycles if the pipeline crashes unexpectedly.
+Starting a mode stops the other one first, and is a no-op if the requested
+mode is already running. \texttt{repair artemis} is for the case where the
+Artemis pod is stuck in \texttt{Init:Error} after an unclean shutdown.
+Component logs are written under \texttt{/tmp/ai-loop/}.
 
-\texttt{loop.sh} starts components in dependency order:
+Loop mode starts components in dependency order:
 
 \begin{enumerate}
-  \item Middleware health check (Artemis on 12008, PostgreSQL on 12007).
-  \item \textbf{Parallel}: ComfyUI (port 12006) and tactical LLM server
-        (\texttt{mlx\_lm.server} on port 12001).
-  \item Scorer sidecars: clip (12002), artifact (12003), vlm (12004).
-  \item Spring Boot pipeline (port 12000).
+  \item Middleware (Artemis on 12008, PostgreSQL on 12007, SearXNG on 12010).
+  \item ComfyUI (port 12006), the tactical LLM server (\texttt{mlx\_lm.server}
+        on port 12001), and the CLIP (12002) and VLM (12004) scorer sidecars
+        are started, then the script waits for all of them to report healthy.
+  \item The Spring Boot pipeline (port 12000).
 \end{enumerate}
 
-Individual component scripts:
+Strategic mode starts the middleware, the strategic LLM server (port 12005),
+and the pipeline, and serves its page at
+\texttt{http://localhost:12000/strategic/}.
 
-\begin{lstlisting}[style=shell]
-$SOXHLET_ROOT/loop/comfyui.sh start
-$SOXHLET_ROOT/loop/tactical_llm.sh start
+\texttt{soxhlet.sh} delegates to \texttt{loop/loop.sh} and
+\texttt{strategic-llm/strategic.sh}, which in turn use the per-component
+scripts under \texttt{loop/} (\texttt{comfyui.sh}, \texttt{tactical\_llm.sh},
+\texttt{clip\_scorer.sh}, \texttt{vlm\_scorer.sh}, \texttt{pipeline.sh}).
+Operators should use \texttt{soxhlet.sh} rather than calling these directly.
 
-source $SOXHLET_ROOT/loop/scorers/venv/bin/activate
-python $SOXHLET_ROOT/loop/scorers/clip_scorer.py
-python $SOXHLET_ROOT/loop/scorers/artifact_scorer.py
-python $SOXHLET_ROOT/loop/scorers/vlm_scorer.py
-\end{lstlisting}
+\paragraph{Escalation hand-off.}
+Loop mode always forks a background monitor after startup. When the pipeline
+process exits, the monitor looks for an unhandled
+\texttt{mode\_switch\_requested} row in \texttt{pipeline\_events} and, if one
+exists, starts \texttt{strategic.sh}. Note that the current
+\texttt{ConversationAgent} implements \texttt{escalate} by shutting the
+pipeline down but does not itself insert a \texttt{pipeline\_events} row, so
+the monitor will report ``no pending escalation'' unless the row is written by
+other means. The operator can always switch modes manually with
+\texttt{soxhlet.sh start strategic}.
 
 \subsection{Using the Browser UI}
 
 Open \texttt{http://localhost:12000}. The left sidebar lists your
 conversations and workflows. Click \textbf{New Session} to create a
-conversation, then \textbf{New Workflow} to select a ComfyUI workflow file
-and budget parameters. Click \textbf{Generate} to submit a prompt and watch
-the gallery fill with images and verdicts in real time. Use the thumbs
-up/down buttons on each image card to record feedback; the tactical LLM
-reads this context when making future decisions. The chat panel in the right
-sidebar is a persistent conversation with the LLM for creative direction.
+conversation, then describe what you want in the chat panel. The agent asks
+clarifying questions (typically about visual style first), chooses a model and
+workflow, and starts generating; the gallery fills with images and verdicts in
+real time. Use the thumbs up/down buttons on each image card to record
+feedback; the agent reads this context on later turns. The chat panel is a
+persistent conversation: the agent keeps a short memory of the details you
+have confirmed.
 
 \subsection{Stopping the Pipeline}
 
 \begin{lstlisting}[style=shell]
-$SOXHLET_ROOT/loop.sh stop
-$SOXHLET_ROOT/middleware.sh stop
+$SOXHLET_ROOT/soxhlet.sh stop --all    # omit --all to leave middleware running
 \end{lstlisting}
 
 \subsection{Monitoring}
@@ -901,6 +1016,13 @@ Verify on first start that the following addresses appear under
 \texttt{loop.verdicts}, \texttt{loop.retry}, \texttt{loop.inpaint},
 \texttt{pipeline.dead}.
 
+\subsubsection{Pipeline status}
+
+\texttt{soxhlet.sh status} and \texttt{soxhlet.sh health} print a table of
+every middleware and mode component. The agent can also inspect ComfyUI
+connectivity, queue depth, pending generations, and recent pipeline errors
+itself via its \texttt{check\_system\_status} tool.
+
 \subsubsection{Pipeline UI}
 
 The browser UI at \texttt{http://localhost:12000} shows live image and
@@ -920,7 +1042,7 @@ The \texttt{\_AMQ\_ORIG\_ADDRESS} header records the source address.
 % ============================================================
 
 The figures below reflect full-resident operation on Apple Silicon.
-The tactical and strategic LLMs are ultra-sparse MoE models (configured in
+The tactical and strategic LLMs are MoE models (configured in
 \texttt{config.yaml}). Only one of the two LLM servers runs at a time;
 Loop and Strategic are mutually exclusive.
 
@@ -931,15 +1053,15 @@ Loop and Strategic are mutually exclusive.
 \midrule
 ComfyUI + checkpoint     & Image generation                     & $\sim$7--14\,GB (model-dependent) \\
 clip\_scorer (Python)    & Prompt adherence + embedding         & $\sim$1.7\,GB \\
-artifact\_scorer (Python)& Photorealism scoring                 & $\sim$500\,MB \\
 vlm\_scorer (Python)     & Holistic image evaluation            & $\sim$6\,GB \\
-mlx\_lm server (tactical LLM)              & Tactical LLM    & model-dependent \\
+mlx\_lm server (tactical LLM) & Conversation agent              & $\sim$22\,GB (4.4-bit quantised) \\
 Spring Boot pipeline     & REST + WebSocket + JMS workers       & $\sim$200\,MB \\
 ActiveMQ Artemis (K3s)   & Message broker                       & $\sim$300\,MB \\
 PostgreSQL (K3s)         & Operational state                    & $\sim$200\,MB \\
+SearXNG (K3s)            & Web search                           & $\sim$200\,MB \\
 OS / system overhead     &                                      & $\sim$2\,GB \\
 \midrule
-\textbf{Total (Loop)}    &                                      & $\sim$70\,GB \\
+\textbf{Total (Loop)}    &                                      & $\sim$40--47\,GB \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -948,46 +1070,55 @@ The mlx\_lm server (tactical) and the VLM scorer do not run simultaneously
 in the hot path (VLM scoring completes before tactical inference begins),
 but both remain resident in memory throughout the Loop session. During
 a Strategic session the tactical LLM server is replaced by the strategic
-LLM server (same architecture, bf16, \textasciitilde40--50\,GB working set).
+LLM server (a larger MoE at bf16; expert weights are demand-paged from SSD, so
+the working set is bounded by available unified memory).
 
 % ============================================================
 \section{Threshold Calibration}
 % ============================================================
 
 \begin{center}
-\begin{tabular}{lll}
+\begin{tabular}{p{5.6cm}lp{5.4cm}}
 \toprule
-\textbf{Property (\texttt{config.yaml})} & \textbf{Default} & \textbf{Semantics} \\
+\textbf{Property} & \textbf{Default} & \textbf{Semantics} \\
 \midrule
-\texttt{scoring.clip-threshold}     & 0.25 & Reject in Scorer if CLIP score $< 0.25$ \\
-\texttt{scoring.artifact-threshold} & 0.50 & Reject in Scorer if AI confidence $> 0.50$ \\
+\texttt{thresholds.clip} (\texttt{scoring.clip-threshold})
+    & 0.15 & Reject in \texttt{Scorer} if CLIP score $< 0.15$ \\
+\texttt{tactical.decisions.accept\_vlm\_mean\_min}
+    & 7.0  & Minimum mean VLM score the agent requires to accept \\
+\texttt{tactical.decisions.accept\_clip\_min}
+    & 0.20 & Minimum CLIP score the agent requires to accept \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-These are the only two Scorer-level gates. VLM dimension scores are not
-thresholded in the Scorer --- all CLIP- and artifact-passing candidates are
-forwarded to \texttt{TacticalLlmCaller} so the tactical LLM can diagnose
-specific failures and issue targeted retry or inpaint decisions.
+The CLIP threshold is the only automatic gate: it is a coarse category check
+that catches a wrong subject (for example, fruit instead of a person), not
+character identity. The accept thresholds are not enforced in Java. They are
+read from \texttt{config.yaml} and written into the agent's context block on
+every call, so the agent applies them as policy when it decides whether to
+accept an image. VLM dimension scores are not thresholded in the
+\texttt{Scorer}; all CLIP-passing candidates are returned to the agent so it
+can diagnose specific failures and revise the prompt.
 
-All values are placeholders. Calibration procedure:
+All values are starting points. Calibration procedure:
 
 \begin{enumerate}
-  \item Run the loop permissively (\texttt{scoring.clip-threshold: 0.0},
-        \texttt{scoring.artifact-threshold: 1.0}).
+  \item Run the loop permissively (\texttt{thresholds.clip: 0.0}).
   \item Query the \texttt{images} PostgreSQL table and examine score
         distributions across accepted and rejected images.
-  \item Set \texttt{scoring.clip-threshold} at the point below which the
-        tactical LLM consistently retries without improvement.
-  \item Set \texttt{scoring.artifact-threshold} at the point above which
-        photorealism scores are consistently poor.
-  \item Iterate: thresholds too aggressive waste good candidates; too permissive
-        waste tactical LLM compute.
+  \item Set \texttt{thresholds.clip} at the point below which the agent
+        consistently retries without improvement, and set the accept
+        thresholds to match what you consider good output.
+  \item Iterate: a gate that is too aggressive wastes good candidates; one that
+        is too permissive wastes LLM time on poor images. Fictional characters
+        tend to score lower on CLIP than real-world subjects.
 \end{enumerate}
 
-Threshold values are injected via Spring Boot's \texttt{@Value} annotation from
-\texttt{application.yml} (or environment variable overrides).
-No code changes are required for recalibration.
+\texttt{loop.sh} exports these values from \texttt{config.yaml} as Spring Boot
+environment overrides, so \texttt{application.yml} need not be edited and no
+code changes are required for recalibration. Restart with
+\texttt{soxhlet.sh restart} to apply.
 
 % ============================================================
 \section{Testing}
@@ -1010,7 +1141,6 @@ Test files and their coverage:
 \textbf{File} & \textbf{Coverage} \\
 \midrule
 \texttt{test\_clip\_scorer.py}     & CLIP scoring, text embedding endpoint \\
-\texttt{test\_artifact\_scorer.py} & Artifact detection scoring \\
 \texttt{test\_vlm\_scorer.py}      & VLM scoring, /analyze endpoint, malformed JSON \\
 \bottomrule
 \end{tabular}
@@ -1031,15 +1161,19 @@ make all    # venvs + ComfyUI + lint + typecheck + test + build
   \item[Multiple ComfyUI workers] Run multiple Spring Boot pipeline instances
         with competing consumers on \texttt{loop.generate} and
         \texttt{loop.generated}. Artemis anycast distributes work across
-        consumers.
+        consumers. (The per-conversation agents are in-process, so a
+        conversation's chat must stay on one instance.)
   \item[Remote scoring nodes] Deploy scorer sidecars on separate machines and
-        update \texttt{sidecars.*.host} in \texttt{config.yaml}. The pipeline
-        calls them via HTTP; no broker reconfiguration needed.
+        point the pipeline at them with \texttt{sidecars.clip-scorer.url} and
+        \texttt{sidecars.vlm-scorer.url} (environment variables
+        \texttt{SIDECARS\_CLIP\_SCORER\_URL} and
+        \texttt{SIDECARS\_VLM\_SCORER\_URL}). The pipeline calls them via HTTP;
+        no broker reconfiguration needed.
   \item[Managed broker] Migrate to Amazon MQ for ActiveMQ (AMQP~1.0
         compatible). Update \texttt{broker.url} in \texttt{config.yaml}.
-  \item[Strategic LLM for chat] The chat WebSocket calls the tactical LLM
-        by default. Future: route chat to the strategic model by updating
-        the chat handler's LLM client configuration.
+  \item[Strategic LLM for chat] The conversation agent uses the tactical
+        LLM server. Routing chat to the strategic model would require
+        changing the agent's LLM client configuration.
 \end{description}
 
 \end{document}
