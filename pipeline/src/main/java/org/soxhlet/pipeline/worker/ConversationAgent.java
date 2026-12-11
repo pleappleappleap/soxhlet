@@ -354,6 +354,24 @@ public class ConversationAgent implements Runnable {
                         continue;
                     }
 
+                    // A retry must say why: the user sees the reason next to the submission.
+                    if ("submit_generation".equals(toolName) && isRetry()) {
+                        try {
+                            if (mgr.mapper.readTree(argsJson).path("why").asText("").isBlank()) {
+                                ObjectNode toolResult = mgr.mapper.createObjectNode();
+                                toolResult.put("role", "tool");
+                                toolResult.put("tool_call_id", toolCallId);
+                                toolResult.put("content",
+                                        "[WHY REQUIRED] This conversation already has an image, so this is a retry. "
+                                        + "Call submit_generation again with a `why` argument: one or two sentences "
+                                        + "saying which problems from your assessment this change addresses and what "
+                                        + "you changed. If the last image already meets the intent, emit accept instead.");
+                                conversation.add(toolResult);
+                                continue;
+                            }
+                        } catch (Exception ignored) { /* unparseable args fail in the normal path */ }
+                    }
+
                     // submit_generation must use a new prompt every time.
                     if ("submit_generation".equals(toolName)) {
                         try {
@@ -365,8 +383,10 @@ public class ConversationAgent implements Runnable {
                                 toolResult.put("tool_call_id", toolCallId);
                                 toolResult.put("content",
                                         "[DUPLICATE PROMPT] You already submitted this exact prompt. "
-                                        + "Each generation attempt MUST use a meaningfully different prompt. "
-                                        + "Review the scoring feedback and change the prompt before resubmitting.");
+                                        + "If the image you just assessed meets the intent, you do not need another one: "
+                                        + "emit {\"decision\":\"accept\",\"image_uuid\":\"<uuid>\",\"message\":\"...\"} now. "
+                                        + "If it does not, change the prompt meaningfully before resubmitting, "
+                                        + "using the problems you listed in record_assessment.");
                                 conversation.add(toolResult);
                                 continue;
                             }
@@ -520,6 +540,7 @@ public class ConversationAgent implements Runnable {
                 "You MUST call wait_for_result(image_uuid) afterward to get the scoring result.",
                 Map.of(
                     "prompt",    "Comma-separated tag prompt",
+                    "why",       "One or two sentences for the user: for a retry, which problems from your assessment this change addresses and what you changed (required for retries)",
                     "workflow",  "(optional) workflow filename from get_available_models",
                     "model",     "(optional) sd15 | flux | auto",
                     "params",    "(optional) KSampler/EmptyLatentImage overrides object",
@@ -582,10 +603,63 @@ public class ConversationAgent implements Runnable {
 
     // -- Tool execution ---------------------------------------------------------
 
+    /** True when this conversation already has a generated image, so a new submission is a retry. */
+    private boolean isRetry() {
+        Integer n = mgr.jdbc.queryForObject(
+                "SELECT count(*) FROM images WHERE conversation_id = :c",
+                Map.of("c", UUID.fromString(conversationId)), Integer.class);
+        return n != null && n > 0;
+    }
+
     /** Tell the user what the agent is doing, as an ordinary agent message kept in the history. */
     private void announce(String text) {
         mgr.chatBroadcast.sendAgentMessage(conversationId, text);
         saveChatMessage(workflowState != null ? workflowState.get("workflow_id") : null, "assistant", text);
+    }
+
+    private static final java.util.regex.Pattern CKPT_NAME =
+            java.util.regex.Pattern.compile("\"ckpt_name\"\\s*:\\s*\\\\?\"([^\"\\\\]+)");
+
+    /** What a generation is about to use: workflow, checkpoint, size, sampler, LoRAs and the prompt. */
+    private String describeSubmission(JsonNode args) {
+        String workflow = args.path("workflow").asText("");
+        if (workflow.isBlank()) {
+            List<String> available = listWorkflowNames();
+            if (!available.isEmpty()) workflow = available.get(0);
+        }
+        // graph_ops may name a checkpoint; otherwise it comes from the workflow file
+        String checkpoint = null;
+        java.util.regex.Matcher m = CKPT_NAME.matcher(args.path("graph_ops").toString());
+        if (m.find()) checkpoint = m.group(1);
+        if (checkpoint == null && !workflow.isBlank()) {
+            try {
+                m = CKPT_NAME.matcher(Files.readString(mgr.workflowsDir.resolve(workflow)));
+                if (m.find()) checkpoint = m.group(1);
+            } catch (Exception ignored) { /* the note just omits the checkpoint */ }
+        }
+        JsonNode params = args.path("params");
+        if (params.isTextual()) {
+            try { params = mgr.mapper.readTree(params.asText()); } catch (Exception e) { params = mgr.mapper.createObjectNode(); }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!workflow.isBlank()) parts.add("workflow " + workflow);
+        if (checkpoint != null) parts.add("checkpoint " + checkpoint);
+        if (params.has("width") && params.has("height"))
+            parts.add(params.path("width").asText() + "×" + params.path("height").asText());
+        if (params.has("steps"))   parts.add(params.path("steps").asText() + " steps");
+        if (params.has("cfg"))     parts.add("cfg " + params.path("cfg").asText());
+        if (params.has("sampler")) parts.add(params.path("sampler").asText());
+        JsonNode loras = args.path("loras");
+        if (loras.isArray() && loras.size() > 0) {
+            List<String> names = new ArrayList<>();
+            loras.forEach(l -> names.add(l.path("name").asText("?")));
+            parts.add("LoRAs " + String.join(", ", names));
+        }
+        String prompt = args.path("prompt").asText("");
+        String why = args.path("why").asText("").strip();
+        return (why.isEmpty() ? "" : why + "\n\n")
+                + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
+                + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt);
     }
 
     /** One-line description of a tool call for the user, or null when it needs none. */
@@ -599,7 +673,7 @@ public class ConversationAgent implements Runnable {
             case "install_model"        -> "Installing " + args.path("filename").asText("a model") + "…";
             case "check_system_status"  -> "Checking system status…";
             case "validate_workflow"    -> "Validating the workflow…";
-            case "submit_generation"    -> "Submitting the generation…";
+            case "submit_generation"    -> describeSubmission(args);
             case "wait_for_result"      -> "Rendering and scoring (usually a minute or two)…";
             case "record_assessment"    -> "Recording my assessment…";
             default -> null;
