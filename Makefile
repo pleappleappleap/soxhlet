@@ -13,7 +13,7 @@ endif
 targets:
 	@printf "%-20s %s\n" "all"            "Install venvs, then lint, type-check, test, and compile."
 	@printf "%-20s %s\n" "lint"           "Lint loop/ and loop/tactical-llm/ with ruff."
-	@printf "%-20s %s\n" "typecheck"      "Type-check loop/ and loop/tactical-llm/ with mypy."
+	@printf "%-20s %s\n" "typecheck"      "Type-check loop/ and loop/tactical-llm/ with pyright."
 	@printf "%-20s %s\n" "test"           "Run all tests: pytest on loop/ and tactical-llm/, plus JUnit on pipeline/."
 	@printf "%-20s %s\n" "build"          "Compile the Java pipeline with Ivy and javac."
 	@printf "%-20s %s\n" "format"         "Format loop/ with ruff."
@@ -27,7 +27,7 @@ targets:
 	@printf "%-20s %s\n" "prereqs-system" "Install Python 3.11, yq, Java 21, and the HuggingFace CLI."
 	@printf "%-20s %s\n" "prereqs-python" "Create all Python venvs: root, scorers, ComfyUI, and tactical-llm."
 	@printf "%-20s %s\n" "k8s-install"    "Install Colima, K3s, or Rancher Desktop if no cluster is present."
-	@printf "%-20s %s\n" "middleware-apply" "Apply K3s manifests for Artemis and PostgreSQL (idempotent)."
+	@printf "%-20s %s\n" "middleware-apply" "Apply K3s manifests for Artemis, PostgreSQL, and SearXNG (idempotent)."
 	@printf "%-20s %s\n" "comfyui-nodes"  "Clone inpaint-nodes and segment_anything into ComfyUI/custom_nodes/."
 	@printf "%-20s %s\n" "models"         "Download all models via scripts/download_models.py."
 	@printf "%-20s %s\n" "models-pick"    "Launch the interactive HuggingFace model browser."
