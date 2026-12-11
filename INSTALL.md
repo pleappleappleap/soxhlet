@@ -9,10 +9,8 @@ For architecture and design documentation see `ARCHITECTURE.pdf` (`make docs`).
 | Platform | Requirement | Minimum | Recommended |
 |----------|-------------|---------|-------------|
 | Apple Silicon (MPS) | Unified memory | 64 GB | 96 GB |
-| NVIDIA Blackwell | GPU VRAM | 48 GB | 96 GB+ |
-| NVIDIA Blackwell | System RAM | 32 GB | 64 GB |
-| AMD (ROCm), other NVIDIA | GPU VRAM | 24 GB | 48 GB+ |
-| AMD (ROCm), other NVIDIA | System RAM | 32 GB | 64 GB |
+| NVIDIA (CUDA), AMD (ROCm) | GPU VRAM | 24 GB | 48 GB+ |
+| NVIDIA (CUDA), AMD (ROCm) | System RAM | 48 GB | 96 GB+ |
 | CPU only | System RAM | 64 GB | 128 GB+ |
 | All platforms | Free disk | 100 GB | 200 GB |
 
@@ -20,14 +18,17 @@ CPU-only mode is supported but very slow.
 
 The disk figures cover loop mode. The strategic LLM is a far larger download,
 and its size depends on the platform: about 240 GB at bf16 on macOS (per the
-notes in `config.yaml.default`), or about 75 GB for the 4-bit NVFP4 checkpoint
-that is the Linux default. Allow for that if you plan to run strategic mode.
+notes in `config.yaml.default`), or about 70 to 75 GB for the 4-bit GGUF that is
+the Linux default. Allow for that if you plan to run strategic mode.
 
-The NVIDIA figures assume a Blackwell GPU, which the Linux defaults target, and
-are estimates from model sizes rather than measurements. In loop mode the
-weights need about 40 GB of GPU memory (ComfyUI 7 to 14 GB, tactical LLM about
-21 GB, scorers 8 to 11 GB); the strategic LLM needs about 75 GB plus its
-key-value cache. See the Memory Budget section of `ARCHITECTURE.pdf`.
+The NVIDIA and AMD figures assume the Linux defaults, which keep each LLM's
+mixture-of-experts weights in system RAM so the GPU needs little for them. They
+are estimates from model sizes rather than measurements. In loop mode the GPU
+needs roughly 21 to 31 GB (ComfyUI 7 to 14 GB, scorers 8 to 11 GB, and a few GB
+for the tactical LLM), and about 20 GB of system RAM holds the tactical LLM's
+experts. Strategic mode needs about 75 GB of system RAM for the strategic LLM's
+experts and only a modest GPU. See the Memory Budget section of
+`ARCHITECTURE.pdf`.
 
 ---
 
@@ -109,7 +110,7 @@ downloads are large; see the disk note in section 1.
 | Step | What it does |
 |------|-------------|
 | `make prereqs-system` | Python 3.11, yq, Java 21, HuggingFace CLI, K3s / Colima |
-| `make prereqs-python` | Root venv, scorers venv, ComfyUI venv, tactical-llm venv, and on Linux a vLLM venv |
+| `make prereqs-python` | Root venv, scorers venv, ComfyUI venv, tactical-llm venv |
 | `make config-default` | Creates `config.yaml` from defaults |
 | `make models` | The VLM scorer, tactical LLM, and strategic LLM, plus the SD 1.5 checkpoint (and SDXL if `models.sdxl` has a source) and any LoRAs listed in `config.yaml`. It also still downloads an AI-artifact detector that the pipeline no longer uses. |
 | `make comfyui-nodes` | ComfyUI custom nodes (inpaint and segment-anything) |
@@ -129,12 +130,29 @@ TeX is not installed by `make setup`. It is only needed to regenerate
 
 ### LLM serving on Linux
 
-On macOS the LLMs are MLX models served by `mlx_lm.server`. On Linux the
-default is a 4-bit NVFP4 checkpoint served by vLLM, which targets NVIDIA
-Blackwell GPUs. This default has not been run yet. For older NVIDIA, AMD, or
-CPU-only machines, set `tactical.model.linux.server` and
-`strategic.model.linux.server` to `llama_cpp` and use the GGUF entries shown in
-the comments in `config.yaml.default`. vLLM is not available on native Windows.
+On macOS the LLMs are MLX models served by `mlx_lm.server`. On Linux they are
+Q4_K_M GGUF files served by `llama-server` from llama.cpp, with the
+mixture-of-experts weights kept in system RAM (`n_cpu_moe: all`) to keep GPU
+memory low. This costs speed, not quality; lower `n_cpu_moe` to move some
+experts onto the GPU. This default has not been run yet.
+
+Build llama.cpp with GPU support, then either put `llama-server` on your `PATH`
+or set `tactical.model.linux.server_bin` and `strategic.model.linux.server_bin`
+in `config.yaml`:
+
+```bash
+git clone https://github.com/ggml-org/llama.cpp
+cd llama.cpp
+cmake -B build -DGGML_CUDA=ON        # -DGGML_HIP=ON for AMD ROCm
+cmake --build build --config Release -j
+# the binary is build/bin/llama-server
+```
+
+On NVIDIA Blackwell there is also a speed option: set `server: vllm` and use the
+NVFP4 entries shown in the comments in `config.yaml.default`, after running
+`make prereqs-vllm`. vLLM keeps all the weights in GPU memory, so the tactical
+LLM needs about 21 GB of VRAM and the strategic LLM about 75 GB. vLLM is not
+available on native Windows.
 
 ### Image generation checkpoint (ComfyUI)
 
