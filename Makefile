@@ -317,8 +317,18 @@ prereqs-system: k8s-install
 # Create both Python venvs and install all packages into each.
 # Sentinel files (venv/.installed, loop/scorers/venv/.installed) let Make
 # skip reinstallation when nothing has changed.
+# vLLM serves the LLMs on Linux. It has its own venv because it pins its own torch.
+VLLM_VENV_TARGET := $(if $(filter Linux,$(shell uname -s)),loop/vllm/venv/.installed)
+
 prereqs-python: venv/.installed loop/scorers/venv/.installed loop/ComfyUI/venv/.installed \
-                loop/tactical-llm/venv/.installed
+                loop/tactical-llm/venv/.installed $(VLLM_VENV_TARGET)
+
+loop/vllm/venv/.installed:
+	python3.11 -m venv loop/vllm/venv
+	loop/vllm/venv/bin/pip install --upgrade pip
+	loop/vllm/venv/bin/pip install vllm
+	@touch loop/vllm/venv/.installed
+	@echo "==> vLLM venv ready."
 
 venv/.installed: requirements.txt
 	python3.11 -m venv venv

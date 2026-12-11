@@ -23,6 +23,7 @@ build/
 venv/
 loop/scorers/venv/
 loop/ComfyUI/venv/
+loop/vllm/venv/
 
 # ── Java / Ivy ─────────────────────────────────────────────────────────────────
 pipeline/build/
