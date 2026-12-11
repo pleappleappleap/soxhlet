@@ -738,6 +738,100 @@ The CLIP gate is the only automatic rejection. An AI-artifact detector
 previously formed a second stage; it has been removed.
 
 % ============================================================
+\section{Strategic Mode}
+\label{sec:strategic}
+% ============================================================
+
+The system is meant to work as two tiers of LLM. The operator talks only to
+the \emph{strategic} LLM. The strategic LLM talks to the \emph{tactical} LLM,
+which runs the generation loop through the conversation agent
+(Section~\ref{sec:agent}).
+
+\paragraph{Status.}
+This section describes the intended design. Today the operator chats directly
+with the conversation agent (the tactical LLM). The strategic LLM server, the
+mode switch in \texttt{soxhlet.sh}, and the static page at \texttt{/strategic/}
+exist, but the pipeline does not yet call the strategic model. An earlier
+batch-review implementation was removed.
+
+\subsection{Role}
+
+The strategic LLM's job is to interpret the intent of the operator and to keep
+the tactical LLM headed toward the north star. It does this by:
+
+\begin{itemize}
+  \item interpreting what the operator wants, including intent that is only
+        implied by their chat messages and feedback;
+  \item watching what the tactical LLM is actually doing (the prompts it
+        submits, the decisions it makes, the scores and feedback that result)
+        and recognising when it is drifting from that intent;
+  \item giving the tactical LLM better direction when it is.
+\end{itemize}
+
+\subsection{Triggers}
+
+Strategic mode is entered in two ways:
+
+\begin{description}
+  \item[Operator-initiated] The operator starts strategic mode
+        (\texttt{soxhlet.sh start strategic}). The intended end state is that
+        the operator's chat is with the strategic LLM from the start, so this
+        becomes the normal way to use the system rather than an exception.
+  \item[Escalation] The conversation agent emits an \texttt{escalate}
+        decision when it cannot proceed on its own. The pipeline records a
+        \texttt{mode\_switch\_requested} row in \texttt{pipeline\_events}
+        and shuts down, and the \texttt{loop.sh} monitor starts strategic
+        mode (see the note on escalation hand-off in
+        Section~\ref{sec:ops}).
+\end{description}
+
+\subsection{Interaction Model}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[component] (op)        at (0,0)    {Operator};
+  \node[component] (strategic) at (4.6,0)  {Strategic LLM};
+  \node[component] (tactical)  at (9.6,0)  {Conversation Agent};
+  \node[component] (loop)      at (9.6,-2.0) {Generation loop};
+  \node[store]     (pg)        at (6.6,-4.2) {PostgreSQL};
+
+  \draw[arrow] (op) -- node[lbl,above] {chat} (strategic);
+  \draw[arrow] (strategic) -- node[lbl,above] {direction} (tactical);
+  \draw[arrow] (tactical.north) to[out=110,in=70,looseness=0.9]
+        node[lbl,above] {escalate} (strategic.north);
+  \draw[arrow,dashed] (tactical.south) -- (loop.north);
+  \draw[arrow,dashed] (strategic.south) -- node[lbl,left,pos=0.4] {read/write} (pg.north west);
+  \draw[arrow,dashed] (tactical.south west) -- (pg.north east);
+\end{tikzpicture}
+\end{center}
+
+Solid arrows are communication between the participants. Dashed arrows are
+reads and writes of shared state.
+
+The strategic LLM works from the same records the tactical LLM leaves behind:
+chat history and conversation memory, generated images with their scores and
+decisions, operator feedback, and the taste synthesis. It reads and writes the
+\texttt{north\_star} and \texttt{session\_direction} tables. The conversation
+agent already loads both into its context block on every call
+(Section~\ref{sec:agent}), so they are the existing channel for direction.
+Whether the strategic LLM also needs to send the tactical LLM direct messages
+is not yet decided.
+
+\subsection{Open Questions}
+
+\begin{itemize}
+  \item \textbf{Coexistence.} Strategic and Loop modes are mutually exclusive
+        today because the strategic model needs most of the machine's memory
+        (Section~\ref{sec:memory}). A strategic LLM that converses with the
+        operator while directing a running tactical LLM needs both reachable at
+        once, which means either keeping both models resident or alternating
+        between them.
+  \item \textbf{Escalation record.} The \texttt{pipeline\_events} row that the
+        escalation monitor looks for is not currently written by anything.
+        The agent should write it when it escalates.
+\end{itemize}
+
+% ============================================================
 \section{Persistence Layer}
 % ============================================================
 
@@ -1172,8 +1266,9 @@ make all    # venvs + ComfyUI + lint + typecheck + test + build
   \item[Managed broker] Migrate to Amazon MQ for ActiveMQ (AMQP~1.0
         compatible). Update \texttt{broker.url} in \texttt{config.yaml}.
   \item[Strategic LLM for chat] The conversation agent uses the tactical
-        LLM server. Routing chat to the strategic model would require
-        changing the agent's LLM client configuration.
+        LLM server, and the operator chats with it directly. Making the
+        strategic LLM the operator's interface is the goal described in
+        Section~\ref{sec:strategic}.
 \end{description}
 
 \end{document}
