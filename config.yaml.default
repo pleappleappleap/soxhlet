@@ -31,8 +31,8 @@ models:
   sd15:
     # Default SD 1.5 checkpoint — patched into any sd15_* workflow before submission.
     # source: download via `make models` (hf:<owner>/<repo>/<filename> or civitai:<version_id>)
-    checkpoint: absolutereality_v181.safetensors
-    source: hf:Lykon/AbsoluteReality/absolutereality_v181.safetensors
+    checkpoint: AbsoluteReality_1.8.1_pruned.safetensors
+    source: hf:Lykon/AbsoluteReality/AbsoluteReality_1.8.1_pruned.safetensors
 
   sdxl:
     # Filename as it appears in ComfyUI's checkpoints directory.

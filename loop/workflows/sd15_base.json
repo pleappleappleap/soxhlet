@@ -2,7 +2,7 @@
   "4": {
     "class_type": "CheckpointLoaderSimple",
     "inputs": {
-      "ckpt_name": "absolutereality_v181.safetensors"
+      "ckpt_name": "AbsoluteReality_1.8.1_pruned.safetensors"
     }
   },
   "6": {
