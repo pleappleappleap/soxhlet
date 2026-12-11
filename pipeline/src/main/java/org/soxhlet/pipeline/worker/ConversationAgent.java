@@ -1239,6 +1239,7 @@ public class ConversationAgent implements Runnable {
     // a placeholder, and nothing image-shaped is ever written to chat_messages.
 
     private ObjectNode pendingImageMessage = null;
+    private String imageLoadError = null;   // why the last buildImageMessage failed, else null
 
     private static boolean hasImage(JsonNode message) {
         JsonNode c = message.path("content");
@@ -1265,6 +1266,7 @@ public class ConversationAgent implements Runnable {
             // image_path is stored as a file:// URI by the pipeline; accept a plain path too.
             Path file = imagePath.startsWith("file:") ? Path.of(URI.create(imagePath)) : Path.of(imagePath);
             byte[] bytes = Files.readAllBytes(file);
+            imageLoadError = null;
             String lower = imagePath.toLowerCase();
             String mime = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
                         : lower.endsWith(".webp") ? "image/webp" : "image/png";
@@ -1279,7 +1281,7 @@ public class ConversationAgent implements Runnable {
                     + ". Then call record_assessment."));
             return msg;
         } catch (Exception e) {
-            log.severe("Could not load image " + imagePath + " for the agent: " + e);
+            imageLoadError = e.getClass().getSimpleName() + ": " + e.getMessage();
             return null;
         }
     }
@@ -1368,13 +1370,14 @@ public class ConversationAgent implements Runnable {
                 if (pendingImageMessage != null) {
                     sb.append("\nThe image follows in the next message.\n");
                 } else {
-                    log.severe("Image for " + imageUuid + " could not be loaded from " + imagePath);
-                    mgr.chatBroadcast.sendError(conversationId,
-                            "The generated image could not be loaded from " + imagePath
-                            + ", so the agent cannot look at it. Check the pipeline log.");
-                    sb.append("\n[IMAGE UNAVAILABLE] The image file could not be loaded, so you cannot see it. "
-                            + "Do NOT call record_assessment and do NOT accept it. Call check_system_status(), "
-                            + "or tell the user the image could not be loaded.\n");
+                    log.severe("Image for " + imageUuid + " could not be loaded from " + imagePath
+                            + (imageLoadError != null ? ": " + imageLoadError : ""));
+                    sb.append("\n[IMAGE UNAVAILABLE] The image file could not be loaded, so you cannot see it")
+                      .append(imageLoadError != null ? " (" + imageLoadError + ")" : "").append(".\n")
+                      .append("Do NOT call record_assessment and do NOT accept an image you have not seen. ")
+                      .append("You decide what happens next: call wait_for_result again to retry loading it, ")
+                      .append("call check_system_status() to look for the cause, resubmit the generation, ")
+                      .append("or tell the user what went wrong and ask what they want.\n");
                 }
             }
 
