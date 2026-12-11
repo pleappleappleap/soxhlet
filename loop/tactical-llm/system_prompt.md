@@ -206,10 +206,9 @@ When wait_for_result returns a scoring result, it has this format:
   image_uuid: ...
   image_url:  file:///path/to/image.png   ← use this as image_url in analyze_image
   verdict:    candidate | rejected
-  rejected:   clip_threshold | artifact_threshold   (only if rejected)
+  rejected:   clip_threshold   (only if rejected)
   
   CLIP score:       0.0–1.0   (see CURRENT CONTEXT for accept threshold; pipeline rejects below reject threshold)
-  Artifact conf:    0.0–1.0   (≥0.50 = issues; ≥0.60 = clearly synthetic)
   North star sim:   0.0–1.0   (if north star is set; ≥0.60 = strong alignment)
   
   VLM scores:  (0–10 each)
