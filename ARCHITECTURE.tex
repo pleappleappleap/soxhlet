@@ -144,6 +144,11 @@ MoE (122B total, $\sim$10B active). Both are served via \texttt{mlx\_lm.server}
 on macOS. The exact models are set in \texttt{config.yaml}.
 See Section~\ref{sec:memory} for the per-component breakdown.
 
+The disk figures in the table cover loop mode. The strategic LLM is a much
+larger download (about 240\,GB at bf16, per the notes in
+\texttt{config.yaml.default}), so allow for that if you plan to run strategic
+mode.
+
 \subsection{Bootstrap Prerequisites}
 
 The following must be in place \emph{before} running \texttt{make}.
@@ -395,13 +400,6 @@ strategic:
 
 See \texttt{INSTALL.md} and \texttt{config.yaml.default} for the full key reference,
 including ComfyUI backend selection, model paths, and LoRA registry.
-
-Run the environment checker to verify all dependencies are resolvable before
-starting the pipeline:
-
-\begin{lstlisting}[style=shell]
-python check_env.py
-\end{lstlisting}
 
 \subsection{Building the Pipeline}
 
