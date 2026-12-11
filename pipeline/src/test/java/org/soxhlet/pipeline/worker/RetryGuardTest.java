@@ -11,7 +11,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RetryGuardTest {
 
     private static Attempt a(String id, List<String> open, boolean resolved, Double sim, Double intent) {
-        return new Attempt(id, true, open, resolved, sim, intent);
+        return new Attempt(id, true, open, resolved, -1, false, sim, intent);   // no review
+    }
+
+    private static Attempt r(String id, List<String> open, boolean claimed, int majors, boolean fixed, Double sim) {
+        return new Attempt(id, true, open, claimed, majors, fixed, sim, 6.0);
     }
 
     @Test
@@ -21,7 +25,7 @@ class RetryGuardTest {
 
     @Test
     void unassessedImageBlocksARetry() {
-        var last = new Attempt("u1", false, List.of(), false, null, null);
+        var last = new Attempt("u1", false, List.of(), false, -1, false, null, null);
         assertThat(RetryGuard.evaluate(List.of(last))).get().asString().contains("ASSESS FIRST");
     }
 
@@ -65,6 +69,32 @@ class RetryGuardTest {
                 a("u2", List.of("x"), true, 0.97, 5.0),
                 a("u3", List.of("x"), true, 0.98, 5.0)));
         assertThat(r).get().asString().contains("NO PROGRESS").contains("almost identical");
+    }
+
+    @Test
+    void theReviewersVerdictOutweighsTheAgentsClaimOfFixingMinorThings() {
+        // The reviewer says the one major defect is still there; the agent claims to have fixed others.
+        var r = RetryGuard.evaluate(List.of(
+                r("u1", List.of("hand", "skin"), false, 1, false, null),
+                r("u2", List.of("hand", "skin"), true, 1, false, 0.80),
+                r("u3", List.of("hand", "skin"), true, 1, false, 0.80)));
+        assertThat(r).get().asString().contains("NO PROGRESS");
+    }
+
+    @Test
+    void aMajorDefectTheReviewerSaysIsFixedCountsAsProgress() {
+        var r = RetryGuard.evaluate(List.of(
+                r("u1", List.of("hand", "skin"), false, 1, false, null),
+                r("u2", List.of("skin"), false, 0, true, 0.80)));
+        assertThat(r).isEmpty();
+    }
+
+    @Test
+    void theAgentsLedgerDecidesWhenThereWasNothingMajorToJudge() {
+        var r = RetryGuard.evaluate(List.of(
+                r("u1", List.of("earth not held"), false, 0, false, null),
+                r("u2", List.of(), true, 0, false, 0.80)));
+        assertThat(r).get().asString().contains("NOTHING TO FIX");   // all fixed: accept, not retry
     }
 
     @Test

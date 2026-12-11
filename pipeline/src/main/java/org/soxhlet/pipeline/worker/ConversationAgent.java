@@ -110,24 +110,27 @@ public class ConversationAgent implements Runnable {
         try {
             List<ObjectNode> messages = buildConversation(conversationId);
 
-            // First turn + no explicit style -> append a mandatory reminder to the system message
-            // so the model cannot proceed to tool calls before asking about style.
+            // Once any message in this conversation has named a style, never ask about it again.
             // (MLX server requires exactly one system message at the start; we cannot insert a second.)
-            if (messages.size() == 2) {
-                ObjectNode sysMsg = messages.get(0);
-                String existing = sysMsg.path("content").asText();
-                if (!hasStyleKeyword(text)) {
-                    sysMsg.put("content", existing +
-                            "\n\nMANDATORY FIRST-TURN REQUIREMENT: The user has not specified a visual style.\n" +
-                            "You MUST respond with {\"decision\": \"await_input\"} asking a single focused question about style.\n" +
-                            "Do NOT call get_available_models(). Do NOT call search_web(). Do NOT generate.\n" +
-                            "Ask about style first. Nothing else is acceptable for this turn.");
-                } else {
-                    sysMsg.put("content", existing +
-                            "\n\nFIRST-TURN NOTE: The user has already specified a visual style. " +
-                            "Do NOT ask about style, mood, shot type, or any other stylistic preference. " +
-                            "Proceed directly: call get_available_models() and start working.");
-                }
+            boolean styleGiven = hasStyleKeyword(text);
+            for (ObjectNode m : messages)
+                if ("user".equals(m.path("role").asText()) && hasStyleKeyword(m.path("content").asText("")))
+                    styleGiven = true;
+            ObjectNode sysMsg0 = messages.get(0);
+            String existing = sysMsg0.path("content").asText();
+            if (styleGiven) {
+                sysMsg0.put("content", existing +
+                        "\n\nSTYLE ALREADY SPECIFIED: the user has already named a visual style in this conversation. " +
+                        "Do NOT ask about style, mood, shot type, or any other stylistic preference, now or later. " +
+                        "Proceed with the request.");
+            } else if (messages.size() == 2) {
+                // First turn + no explicit style -> a mandatory reminder so the model cannot proceed to
+                // tool calls before asking about style.
+                sysMsg0.put("content", existing +
+                        "\n\nMANDATORY FIRST-TURN REQUIREMENT: The user has not specified a visual style.\n" +
+                        "You MUST respond with {\"decision\": \"await_input\"} asking a single focused question about style.\n" +
+                        "Do NOT call get_available_models(). Do NOT call search_web(). Do NOT generate.\n" +
+                        "Ask about style first. Nothing else is acceptable for this turn.");
             }
 
             // If the prior assistant turn proposed an install and the user just approved it,
@@ -728,18 +731,26 @@ public class ConversationAgent implements Runnable {
                 // reviewer's "fixed" verdicts or the agent's own claim.
                 List<String> open = openIssues((java.sql.Array) r.get("agent_issues"));
                 boolean resolved = !openIssues((java.sql.Array) r.get("agent_resolved")).isEmpty();
+                int criticMajors = -1;
+                boolean criticFixed = false;
                 if (r.get("critic") != null) {
                     JsonNode c = mgr.mapper.readTree(r.get("critic").toString());
+                    criticMajors = 0;
                     for (JsonNode d : c.path("defects"))
-                        if ("major".equals(d.path("severity").asText())) open.add(d.path("text").asText());
+                        if ("major".equals(d.path("severity").asText())) {
+                            open.add(d.path("text").asText());
+                            criticMajors++;
+                        }
                     for (JsonNode p : c.path("previous"))
-                        if ("fixed".equals(p.path("status").asText())) resolved = true;
+                        if ("fixed".equals(p.path("status").asText())) criticFixed = true;
                 }
                 attempts.add(new RetryGuard.Attempt(
                         r.get("image_uuid").toString(),
                         r.get("agent_scores") != null,
                         open,
                         resolved,
+                        criticMajors,
+                        criticFixed,
                         r.get("sim") == null ? null : ((Number) r.get("sim")).doubleValue(),
                         intent));
             } catch (Exception e) {

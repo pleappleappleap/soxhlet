@@ -15,9 +15,15 @@ final class RetryGuard {
     /** CLIP cosine similarity at or above which two images count as the same picture. */
     static final double SAME_PICTURE = 0.95;
 
-    /** One generated image of the current request, oldest first. */
-    record Attempt(String imageUuid, boolean assessed, List<String> openIssues,
-                   boolean resolvedAny, Double similarityToPrevious, Double intentScore) {}
+    /**
+     * One generated image of the current request, oldest first.
+     * openIssues: the agent's own issues plus the reviewer's major defects.
+     * resolvedAny: the agent's claim that it fixed something from the attempt before.
+     * criticMajors: how many major defects the reviewer found, or -1 if there is no review.
+     * criticFixedAny: the reviewer says an earlier major defect is now fixed.
+     */
+    record Attempt(String imageUuid, boolean assessed, List<String> openIssues, boolean resolvedAny,
+                   int criticMajors, boolean criticFixedAny, Double similarityToPrevious, Double intentScore) {}
 
     private RetryGuard() {}
 
@@ -59,10 +65,20 @@ final class RetryGuard {
                 + "Do not submit another generation.";
     }
 
-    /** Whether attempt i, compared with the one before it, got anywhere. */
+    /**
+     * Whether an attempt, compared with the one before it, got anywhere. When the reviewer found major
+     * defects in the earlier image, only the reviewer's verdict counts: the agent's own claim that it
+     * fixed something does not override a reviewer who says the major defect is still there.
+     * Otherwise (nothing major, or no review) the agent's ledger decides.
+     */
     private static boolean madeProgress(Attempt prev, Attempt cur) {
         boolean changed = cur.similarityToPrevious() == null || cur.similarityToPrevious() < SAME_PICTURE;
-        boolean improved = cur.resolvedAny() || cur.openIssues().size() < prev.openIssues().size();
+        boolean improved;
+        if (prev.criticMajors() > 0 && cur.criticMajors() >= 0) {
+            improved = cur.criticFixedAny() || cur.criticMajors() < prev.criticMajors();
+        } else {
+            improved = cur.resolvedAny() || cur.openIssues().size() < prev.openIssues().size();
+        }
         return changed && improved;
     }
 
