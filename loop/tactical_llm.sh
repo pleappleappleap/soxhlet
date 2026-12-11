@@ -50,11 +50,10 @@ _start() {
             return 1
         fi
         component_start tactical_llm \
-            "$SVENV/bin/python" -m mlx_lm.server \
+            "$SVENV/bin/python" -m mlx_vlm.server \
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
-            --host 0.0.0.0 \
-            --chat-template-args '{"enable_thinking":false}'
+            --host 0.0.0.0
     elif [ "$LLM_BACKEND" = "vllm" ]; then
         # NVFP4 checkpoint on Blackwell. Untested. Tool calling is enabled because
         # the pipeline's agent uses OpenAI-style tools; the FP8 KV cache halves
