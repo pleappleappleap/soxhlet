@@ -150,6 +150,18 @@ public class ConversationAgent implements Runnable {
             String message = ConversationAgentManager.nullIfBlank(decision.path("message").asText(""));
             String action  = decision.path("decision").asText("await_input");
 
+            // Show the image the decision is about, so the user sees what the words describe.
+            String shownImage = decision.path("image_uuid").asText("");
+            if (message != null && !shownImage.isBlank()
+                    && ("accept".equals(action) || "give_up".equals(action) || "await_input".equals(action))) {
+                try {
+                    UUID.fromString(shownImage);   // goes into markdown: must be a plain UUID
+                    message = message + "\n\n[![](/image/" + shownImage + ")](/image/" + shownImage + ")";
+                } catch (IllegalArgumentException e) {
+                    log.warning("Decision carried a malformed image_uuid '" + shownImage + "'; not shown");
+                }
+            }
+
             if ("accept".equals(action)) {
                 String imageUuid = decision.path("image_uuid").asText("");
                 requiresNew.execute(s -> {
