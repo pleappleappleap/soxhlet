@@ -34,4 +34,15 @@ class NegativePromptTest {
     void anEmptyBaseTakesTheAdditionsAlone() {
         assertThat(NegativePrompt.merge("", "bad hands")).isEqualTo("bad hands");
     }
+
+    @Test
+    void novelListsOnlyTermsNotAlreadyPresent() {
+        assertThat(NegativePrompt.novel("blurry, bad hands", "Bad Hands, cgi, cgi, blurry, 3d render"))
+                .containsExactly("cgi", "3d render");
+    }
+
+    @Test
+    void novelIsEmptyWhenEverythingIsAlreadyThere() {
+        assertThat(NegativePrompt.novel("blurry, cgi", "cgi, blurry")).isEmpty();
+    }
 }

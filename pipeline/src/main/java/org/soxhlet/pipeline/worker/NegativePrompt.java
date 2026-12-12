@@ -25,6 +25,16 @@ final class NegativePrompt {
         return out.toString();
     }
 
+    /** The terms in additions that existing does not already contain, without repeats. */
+    static List<String> novel(String existing, String additions) {
+        Set<String> seen = new HashSet<>();
+        for (String t : split(existing == null ? "" : existing)) seen.add(t.toLowerCase());
+        List<String> out = new ArrayList<>();
+        if (additions == null) return out;
+        for (String t : split(additions)) if (seen.add(t.toLowerCase())) out.add(t);
+        return out;
+    }
+
     /** Splits on commas that are not inside parentheses, so "(a, b:1.2)" stays one term. */
     static List<String> split(String s) {
         List<String> terms = new ArrayList<>();

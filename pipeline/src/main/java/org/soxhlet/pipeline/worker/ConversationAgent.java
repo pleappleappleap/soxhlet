@@ -799,6 +799,29 @@ public class ConversationAgent implements Runnable {
         }
     }
 
+    /**
+     * Says what the negative prompt change really is. Terms already in the previous image's
+     * negative prompt are not new, so they are not reported as added.
+     */
+    private String negativeNote(String requested) {
+        if (requested.isEmpty()) return "";
+        String previous = null;
+        try {
+            List<String> rows = mgr.jdbc.queryForList(
+                    "SELECT negative_prompt FROM images WHERE conversation_id = :c " +
+                    "AND negative_prompt IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+                    Map.of("c", UUID.fromString(conversationId)), String.class);
+            if (!rows.isEmpty()) previous = rows.get(0);
+        } catch (Exception e) {
+            log.warning("Could not read the previous negative prompt: " + e.getMessage());
+        }
+        List<String> added = NegativePrompt.novel(previous, requested);
+        if (added.isEmpty()) {
+            return "\n\nNegative prompt unchanged: those terms are already in it.";
+        }
+        return "\n\nAdded to the negative prompt: " + String.join(", ", added);
+    }
+
     /** What a generation is about to use: workflow, checkpoint, size, sampler, LoRAs and the prompt. */
     private String describeSubmission(JsonNode args) {
         String workflow = args.path("workflow").asText("");
@@ -840,7 +863,7 @@ public class ConversationAgent implements Runnable {
         return (why.isEmpty() ? "" : why + "\n\n")
                 + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
                 + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt)
-                + (negative.isEmpty() ? "" : "\n\nAdded to the negative prompt: " + negative);
+                + negativeNote(negative);
     }
 
     /** One-line description of a tool call for the user, or null when it needs none. */
