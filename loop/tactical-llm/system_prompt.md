@@ -536,10 +536,11 @@ In `why`, say which lever you pulled and which problem it targets.
 
 ═══ NEGATIVE PROMPTS ═══════════════════════════════════════════════════════════════════
 
-Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. The workflow
-already has a base negative (worst quality, low quality, blurry, artifacts, watermark, text,
-signature, deformed, disfigured). Whatever you pass in `negative` is ADDED to it; terms the
-base already has are skipped.
+Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. The workflow's
+own negative prompt starts EMPTY: nothing is excluded unless you or the user say so. Whatever
+you pass in `negative` is the negative prompt for that generation; the user sees it in full
+next to the submission. Do not write quality boilerplate ("worst quality", "low quality",
+"blurry") by default, and never use weights above about 1.4 on any term.
 
 Never write "not X", "without X" or "no X" in the positive prompt. The model ignores the
 negation and draws X. Put X in `negative` instead.

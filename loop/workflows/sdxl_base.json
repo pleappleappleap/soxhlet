@@ -17,7 +17,7 @@
     "class_type": "CLIPTextEncode",
     "_meta": {"title": "Negative Prompt"},
     "inputs": {
-      "text": "blurry, worst quality, low quality, artifacts, watermark, text, signature",
+      "text": "",
       "clip": ["4", 1]
     }
   },

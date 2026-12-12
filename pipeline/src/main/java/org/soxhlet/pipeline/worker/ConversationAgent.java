@@ -1064,7 +1064,9 @@ public class ConversationAgent implements Runnable {
         if (requested.isEmpty()) what = "Nothing added to the negative prompt.";
         else if (added.isEmpty()) what = "Nothing added to the negative prompt: those terms are already in it.";
         else what = "Added to the negative prompt: " + String.join(", ", added);
-        return "\n\n" + what + "\nThe negative prompt now reads: " + effective;
+        return "\n\n" + what + (effective.isBlank()
+                ? "\nThe negative prompt is empty."
+                : "\nThe negative prompt now reads: " + effective);
     }
 
     /** What a generation is about to use: workflow, checkpoint, size, sampler, LoRAs and the prompt. */
