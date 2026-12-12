@@ -95,5 +95,7 @@ the agent's context and applied by the agent itself.
 `tactical-llm/system_prompt.md`) or `minimal` (`tactical-llm/system_prompt_minimal.md`:
 look at each image, check it against the user's own words, retry without asking).
 The guards in the code apply to both. Any other value stops `loop.sh` with an error.
+`tactical.critic: false` turns the independent review off: it is neither run nor shown to the
+agent, so the agent works from its own view of each image (default `true`).
 
 See ARCHITECTURE.pdf for the calibration procedure.

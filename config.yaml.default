@@ -124,6 +124,10 @@ tactical:
   #            the user's own words, retry without asking; the guards in the code stay on)
   # Takes effect at the next `soxhlet.sh restart`.
   prompt: full
+  # true: every candidate image gets an independent review (a fresh context that sees only the
+  # image, never the request), and the agent reads it. false: no review is run or shown, so
+  # the agent works from its own view of the image alone.
+  critic: true
   model:
     dir: auto         # auto: {paths.scorers}/models/tactical
     context_length: 32768

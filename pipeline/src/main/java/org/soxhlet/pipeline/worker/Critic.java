@@ -71,13 +71,17 @@ public class Critic {
         t.setDaemon(true);
         return t;
     });
+    private final boolean enabled;
     private volatile String modelId;
 
     public Critic(NamedParameterJdbcTemplate jdbc,
                   @Qualifier("tacticalLlmClient") RestClient llm,
                   ObjectMapper mapper,
                   TacticalLlmConfig cfg,
-                  ImageSource images) {
+                  ImageSource images,
+                  @org.springframework.beans.factory.annotation.Value("${tactical-llm.critic:true}") boolean enabled) {
+        this.enabled = enabled;
+        if (!enabled) log.warning("Critic is OFF (tactical.critic: false): no independent review is run");
         this.jdbc = jdbc;
         this.llm = llm;
         this.mapper = mapper;
@@ -87,6 +91,7 @@ public class Critic {
 
     /** Review in the background. The outcome, or the failure, is written to the image row. */
     public void reviewAsync(String imageUuid, String imagePath) {
+        if (!enabled) return;
         executor.submit(() -> {
             try {
                 ObjectNode result = review(imagePath);

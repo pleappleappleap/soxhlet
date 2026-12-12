@@ -47,6 +47,7 @@ public class ConversationAgentManager {
     final Path comfyuiModelsDir;
     final String resolvedModelId;
     final String llmRestartScript;
+    final boolean criticEnabled;
 
     public ConversationAgentManager(
             PlatformTransactionManager txManager,
@@ -64,6 +65,7 @@ public class ConversationAgentManager {
             @Qualifier("searxngClient")      RestClient searxngClient,
             @Value("${tactical-llm.restart-script:loop/tactical_llm.sh}") String llmRestartScript,
             @Value("${tactical-llm.system-prompt-file:loop/tactical-llm/system_prompt.md}") String systemPromptFile,
+            @Value("${tactical-llm.critic:true}") boolean criticEnabled,
             @Value("${ui.workflows-dir:loop/workflows}")           String workflowsDirStr,
             @Value("${comfyui.models-dir:loop/ComfyUI/models}")    String comfyuiModelsDirStr) {
 
@@ -77,6 +79,7 @@ public class ConversationAgentManager {
         this.chatBroadcast    = chatBroadcast;
         this.applicationContext = applicationContext;
         this.llmRestartScript = llmRestartScript;
+        this.criticEnabled    = criticEnabled;
         this.llmClient        = llmClient;
         this.images = images;
         this.comfyuiClient    = comfyuiClient;

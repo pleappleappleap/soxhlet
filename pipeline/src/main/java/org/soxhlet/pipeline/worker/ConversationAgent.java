@@ -769,7 +769,7 @@ public class ConversationAgent implements Runnable {
 
     /** The independent review as the agent reads it. A failed or missing review is stated, not hidden. */
     private String reviewSection(Map<String, Object> row) {
-        if (!"candidate".equals(row.get("verdict"))) return "";
+        if (!"candidate".equals(row.get("verdict")) || !mgr.criticEnabled) return "";
         if (row.get("critic_error") != null) {
             return "\n[REVIEW UNAVAILABLE] The independent review failed: " + row.get("critic_error")
                     + "\nYou have only your own view of this image. Say so to the user if it matters.\n";
@@ -1996,7 +1996,7 @@ public class ConversationAgent implements Runnable {
 
                 if (!rows.isEmpty()) {
                     Map<String, Object> row = rows.get(0);
-                    boolean reviewPending = "candidate".equals(row.get("verdict")) && row.get("critic") == null
+                    boolean reviewPending = mgr.criticEnabled && "candidate".equals(row.get("verdict")) && row.get("critic") == null
                             && row.get("critic_error") == null;
                     double ageS = row.get("age_s") == null ? 0 : ((Number) row.get("age_s")).doubleValue();
                     if (reviewPending && ageS < CRITIC_WAIT_S) {

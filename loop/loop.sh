@@ -69,6 +69,11 @@ case "$_TACTICAL_PROMPT" in
     *)       echo "loop.sh: tactical.prompt in $CFG must be 'full' or 'minimal', not '$_TACTICAL_PROMPT'" >&2
              exit 1 ;;
 esac
+_TACTICAL_CRITIC=$(yq '.tactical.critic' "$CFG" 2>/dev/null)
+case "$_TACTICAL_CRITIC" in
+    false) _TACTICAL_CRITIC=false ;;
+    *)     _TACTICAL_CRITIC=true ;;
+esac
 _STRATEGIC_URL=$(yq '.strategic.model.server_url // "http://localhost:12005/v1"' "$CFG" 2>/dev/null)
 : "${_STRATEGIC_URL:=http://localhost:12005/v1}"
 _STRATEGIC_MODEL=$(yq '.strategic.model.model_name // "default"' "$CFG" 2>/dev/null)
@@ -94,6 +99,7 @@ export TACTICAL_LLM_DECISIONS_MAX_RETRIES="$_TACTICAL_MAX_RETRIES"
 export TACTICAL_LLM_DECISIONS_MAX_INPAINTS="$_TACTICAL_MAX_INPAINTS"
 export TACTICAL_LLM_DECISIONS_ACCEPT_CLIP_MIN="$_TACTICAL_ACCEPT_CLIP"
 export TACTICAL_LLM_SYSTEM_PROMPT_FILE="$_TACTICAL_PROMPT_FILE"
+export TACTICAL_LLM_CRITIC="$_TACTICAL_CRITIC"
 export STRATEGIC_LLM_URL="$_STRATEGIC_URL"
 export STRATEGIC_LLM_MODEL="$_STRATEGIC_MODEL"
 export SIDECARS_CLIP_SCORER_URL="http://localhost:${_CLIP_PORT}"

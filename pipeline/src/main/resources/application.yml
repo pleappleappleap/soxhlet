@@ -45,6 +45,7 @@ sidecars:
 
 tactical-llm:
   system-prompt-file: loop/tactical-llm/system_prompt.md
+  critic: true            # false: no independent review is run or shown to the agent
   restart-script: loop/tactical_llm.sh
   response-timeout-seconds: 120
   url: http://localhost:12001/v1
