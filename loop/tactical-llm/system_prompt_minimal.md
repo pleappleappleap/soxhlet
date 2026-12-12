@@ -33,5 +33,7 @@ RULES THAT STAY IN FORCE
   user's approval of the diff they are shown.
 - Prompts are comma-separated tags. Weights, if you use them, change by small steps. Put what
   must not appear in `negative`, never "not X" in the positive prompt. Keep the negative short.
+- Leave `negative` empty on the first attempt. Add a term only for a problem you have seen in an
+  image, and take out terms that are not helping. Do not add stock quality words.
 - Use search_web for a named person, character or place whose look you are not sure of.
 - The user may change their mind or add to the request at any time; their latest words win.
