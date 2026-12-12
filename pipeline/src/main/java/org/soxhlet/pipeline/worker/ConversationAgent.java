@@ -41,6 +41,9 @@ public class ConversationAgent implements Runnable {
     final String conversationId;
     private final ConversationAgentManager mgr;
     private final TransactionTemplate requiresNew;
+    /** Why this turn's retries were stopped, in plain terms, for the user. Null if nothing stopped them. */
+    private String stopReason;
+
     private final BlockingQueue<AgentEvent> queue = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
 
@@ -107,6 +110,7 @@ public class ConversationAgent implements Runnable {
     }
 
     private void processUserMessage(String text) {
+        stopReason = null;
         try {
             List<ObjectNode> messages = buildConversation(conversationId);
 
@@ -175,8 +179,9 @@ public class ConversationAgent implements Runnable {
                     message = message + "\n\n[![](/image/" + shownImage + ")](/image/" + shownImage + ")"
                             + "\n\n`" + shownImage + "`"
                             + remainingDefects(shownImage);
+                    if ("give_up".equals(action) && stopReason == null) stopReason = "the agent chose to stop";
                     if ("await_input".equals(action) || "give_up".equals(action))
-                        message = message + progressionSection(shownImage);
+                        message = message + stopFacts(shownImage) + progressionSection(shownImage);
                 } catch (IllegalArgumentException e) {
                     log.warning("Decision carried a malformed image_uuid '" + shownImage + "'; not shown");
                 }
@@ -414,12 +419,25 @@ public class ConversationAgent implements Runnable {
                     if ("submit_generation".equals(toolName)) {
                         java.util.Optional<String> blocked = RetryGuard.evaluate(loadAttempts());
                         if (blocked.isPresent()) {
+                            noteStopReason(blocked.get());
                             log.info("Retry blocked [" + conversationId.substring(0, 8) + "]: " + blocked.get());
                             ObjectNode toolResult = mgr.mapper.createObjectNode();
                             toolResult.put("role", "tool");
                             toolResult.put("tool_call_id", toolCallId);
                             toolResult.put("content", blocked.get());
                             conversation.add(toolResult);
+                            continue;
+                        }
+                    }
+
+                    // Another rewording of the same kind is refused when it has not been working.
+                    if ("submit_generation".equals(toolName)) {
+                        java.util.Optional<String> same = approachBlock(argsJson);
+                        if (same.isPresent()) {
+                            stopReason = "the last " + ApproachGuard.WORDING_ONLY_LIMIT
+                                    + " attempts only reworded the prompt and the image still fell short";
+                            log.info("Approach blocked [" + conversationId.substring(0, 8) + "]: " + same.get());
+                            conversation.add(toolResultMessage(toolCallId, same.get()));
                             continue;
                         }
                     }
@@ -843,6 +861,81 @@ public class ConversationAgent implements Runnable {
         m.put("tool_call_id", toolCallId);
         m.put("content", content);
         return m;
+    }
+
+    private void noteStopReason(String guardMessage) {
+        if (guardMessage.startsWith("[NO PROGRESS]"))
+            stopReason = "the last two attempts did not reduce the number of problems";
+        else if (guardMessage.startsWith("[ATTEMPT LIMIT]"))
+            stopReason = "the limit of " + RetryGuard.CEILING + " attempts was reached";
+    }
+
+    /** What earlier attempts of this request used, oldest first, for the approach guard. */
+    private List<ApproachGuard.Use> earlierUses() throws Exception {
+        List<Map<String, Object>> rows = mgr.jdbc.queryForList(
+                "SELECT prompt, negative_prompt, workflow_params::text AS params, workflow_path " +
+                "FROM images WHERE conversation_id = :c AND created_at > COALESCE(" +
+                "  (SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
+                "     AND role = 'user' AND content NOT LIKE '[SCORING RESULT]%'), '-infinity') " +
+                "ORDER BY created_at",
+                Map.of("c", UUID.fromString(conversationId)));
+        List<ApproachGuard.Use> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            String wf = r.get("workflow_path") == null ? "" : Path.of(r.get("workflow_path").toString()).getFileName().toString();
+            out.add(new ApproachGuard.Use((String) r.get("prompt"), (String) r.get("negative_prompt"),
+                    (String) r.get("params"), wf, false));
+        }
+        return out;
+    }
+
+    /** The approach guard's verdict on a proposed submission. A failure to check is logged, never a block. */
+    private java.util.Optional<String> approachBlock(String argsJson) {
+        try {
+            JsonNode args = mgr.mapper.readTree(argsJson);
+            List<ApproachGuard.Use> earlier = earlierUses();
+            if (earlier.size() < ApproachGuard.WORDING_ONLY_LIMIT) return java.util.Optional.empty();
+            String wf = args.path("workflow").asText("");
+            if (wf.isBlank()) {
+                List<String> available = listWorkflowNames();
+                if (!available.isEmpty()) wf = available.get(0);
+            }
+            String base = workflowBaseNegative(wf);
+            String negative = NegativePrompt.merge(base, args.path("negative").asText("").strip());
+            JsonNode params = args.path("params");
+            boolean extras = (args.path("loras").isArray() && args.path("loras").size() > 0)
+                    || (args.path("graph_ops").isArray() && args.path("graph_ops").size() > 0);
+            ApproachGuard.Use proposed = new ApproachGuard.Use(args.path("prompt").asText("").strip(), negative,
+                    params.isMissingNode() || params.isNull() ? "{}" : params.toString(), wf, extras);
+            List<RetryGuard.Attempt> attempts = loadAttempts();
+            Double lastIntent = attempts.isEmpty() ? null : attempts.get(attempts.size() - 1).intentScore();
+            return ApproachGuard.evaluate(earlier, proposed, lastIntent);
+        } catch (Exception e) {
+            log.warning("Could not check the approach of a submission: " + e);
+            return java.util.Optional.empty();
+        }
+    }
+
+    /** Why the agent stopped and what it recorded against the image it presents, from the records. */
+    private String stopFacts(String presentedUuid) {
+        if (stopReason == null) return "";
+        try {
+            List<RetryGuard.Attempt> attempts = loadAttempts();
+            StringBuilder sb = new StringBuilder("\n\n**Why it stopped:** ").append(stopReason)
+                    .append(" (").append(attempts.size()).append(attempts.size() == 1 ? " attempt)." : " attempts).");
+            for (RetryGuard.Attempt a : attempts) {
+                if (!a.imageUuid().equals(presentedUuid) || a.openIssues().isEmpty()) continue;
+                sb.append("\n\n**Problems recorded for `").append(presentedUuid).append("`:**");
+                int n = 0;
+                for (String issue : a.openIssues()) {
+                    if (++n > 6) break;
+                    sb.append("\n- ").append(issue);
+                }
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.warning("Could not build the reason for stopping: " + e);
+            return "\n\n**Why it stopped:** " + stopReason + ".";
+        }
     }
 
     /** How this request's attempts went, curated, for a question to the user. Empty when there is one attempt. */

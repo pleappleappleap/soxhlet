@@ -517,6 +517,19 @@ the following internal components:
         $0.95$) and there are fewer open problems, in the agent's list or in
         the critic's major defects. Two attempts without
         progress stop the retries; ten attempts is a hard ceiling.
+  \item[\texttt{ApproachGuard}] Refuses a retry when the last three only
+        reworded the prompt and the latest image still scores below 7 for
+        intent. It classifies each change by kind (wording, emphasis, framing,
+        negative prompt, settings, model) from the recorded prompt, negative
+        prompt and settings, and tells the agent which kinds it has not tried.
+  \item[\texttt{ContextIsolation}, \texttt{Progression}] Each image stands on
+        its own: progress notes are not read back into the agent's context,
+        and the findings of earlier images are reduced to the image's uuid and
+        the prompt used. Images are named by uuid. When the agent asks the user
+        something or stops, the pipeline attaches the progression of the
+        request's attempts from the records (thumbnails, what changed, the
+        problems recorded), leaving out and naming attempts that scored very
+        badly, and a plain statement of why it stopped.
   \item[\texttt{GalleryBroadcastService}] In-process WebSocket broadcast of
         \texttt{image\_ready} and \texttt{decision} events. No broker
         involvement.

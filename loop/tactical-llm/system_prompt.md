@@ -251,7 +251,10 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   pipeline allows another generation only while the number of problems goes down. It refuses
   one when the last image has no open problems (accept it), when two attempts in a row made no
   progress (accept the best one or ask the user), or after ten attempts. Rewording a prompt
-  without changing what the image shows is not progress. Do not describe the pose or
+  without changing what the image shows is not progress. The pipeline also refuses a retry
+  when the last attempts only reworded the prompt and the image still falls short; it then
+  lists the kinds of change you have not tried (emphasis, framing, negative, settings, model).
+  Pick one of those, or stop and tell the user what is not working. Do not describe the pose or
   composition you want with a negation ("not in the background"): Stable Diffusion ignores
   the "not". Say what you want to see.
 
