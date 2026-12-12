@@ -32,7 +32,7 @@
   "3": {
     "class_type": "KSampler",
     "inputs": {
-      "seed": 0,
+      "seed": -1,
       "steps": 25,
       "cfg": 7.0,
       "sampler_name": "euler",

@@ -175,8 +175,10 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: generation settings to override (optional): cfg, steps, sampler, scheduler,
-    denoise, and the image size as width and height, e.g. {"cfg": 8, "steps": 30,
-    "width": 640, "height": 896}. A setting the pipeline does not know is an error
+    denoise, the image size as width and height, and seed, e.g. {"cfg": 8, "steps": 30,
+    "width": 640, "height": 896}. A setting the pipeline does not know is an error.
+    Every generation gets a NEW random seed unless you pass seed, so two attempts with the
+    same prompt still differ. Pass seed only if you want to pin it on purpose
   - loras: array of {name, strength_model, strength_clip} (optional)
   - graph_ops: array of graph op objects (optional)
 
@@ -415,8 +417,10 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: generation settings to override (optional): cfg, steps, sampler, scheduler,
-    denoise, and the image size as width and height, e.g. {"cfg": 8, "steps": 30,
-    "width": 640, "height": 896}. A setting the pipeline does not know is an error
+    denoise, the image size as width and height, and seed, e.g. {"cfg": 8, "steps": 30,
+    "width": 640, "height": 896}. A setting the pipeline does not know is an error.
+    Every generation gets a NEW random seed unless you pass seed, so two attempts with the
+    same prompt still differ. Pass seed only if you want to pin it on purpose
   - loras: array of {name, strength_model, strength_clip} (optional)
   - graph_ops: array of graph op objects (optional)
 
