@@ -445,6 +445,24 @@ public class ConversationAgent implements Runnable {
                         }
                     }
 
+                    // Weights are nudges and the negative prompt is short.
+                    if ("submit_generation".equals(toolName)) {
+                        try {
+                            JsonNode a = mgr.mapper.readTree(argsJson);
+                            List<ApproachGuard.Use> earlier = earlierUses();
+                            String previousPrompt = earlier.isEmpty() ? null : earlier.get(earlier.size() - 1).prompt();
+                            java.util.Optional<String> limit = PromptLimits.check(previousPrompt,
+                                    a.path("prompt").asText(""), a.path("negative").asText(""));
+                            if (limit.isPresent()) {
+                                log.info("Limits blocked [" + conversationId.substring(0, 8) + "]: " + limit.get());
+                                conversation.add(toolResultMessage(toolCallId, limit.get()));
+                                continue;
+                            }
+                        } catch (Exception e) {
+                            log.warning("Could not check the prompt limits: " + e);
+                        }
+                    }
+
                     // submit_generation must use a new prompt every time.
                     if ("submit_generation".equals(toolName)) {
                         try {

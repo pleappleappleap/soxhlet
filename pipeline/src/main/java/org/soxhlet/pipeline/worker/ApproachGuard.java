@@ -93,7 +93,7 @@ final class ApproachGuard {
     static String describe(Kind k) {
         return switch (k) {
             case WORDING -> "wording";
-            case EMPHASIS -> "emphasis: weight the element that is missing or weak, e.g. (a lighthouse at dusk:1.4)";
+            case EMPHASIS -> "emphasis: weight the element that is missing or weak, e.g. (a lighthouse at dusk:1.1), then a little higher if still weak";
             case FRAMING -> "framing: ask for a shot that shows what matters, e.g. waist up, from the side, close-up";
             case NEGATIVE -> "negative prompt: name what must not appear in `negative`";
             case SETTINGS -> "settings: `params` such as cfg, steps, sampler, or the image size and aspect ratio";

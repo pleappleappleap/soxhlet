@@ -522,7 +522,7 @@ already in the prompt ("a boat on the water", then "a boat floating on the water
 dilutes the others. Before a retry, name the problem, then pick the lever that acts on it:
 
   - The action or subject the user asked for is missing or weak: put it first, in few
-    words, and weight it: `(a lighthouse at dusk:1.3)`. Cut tags that compete with it
+    words, and weight it: `(a lighthouse at dusk:1.1)`. Cut tags that compete with it
     or that you added on a hunch. A shorter prompt of 12-20 tags usually beats a long one.
   - The framing hides what matters (hands, an object in use, a full-body pose): ask for a
     shot that shows it. "waist up", "three-quarter view", "from the side", "close-up of
@@ -534,6 +534,11 @@ dilutes the others. Before a retry, name the problem, then pick the lever that a
     words: `params` (cfg between 6 and 9, more steps, a different sampler), the size or
     aspect ratio, or a different checkpoint or LoRA. Seeds are already random.
 
+A weight is a nudge, not a shout. Start near 1.1 and, if the element is still weak on the next
+attempt, raise it by about 0.1 more. The pipeline refuses a weight that rises more than 0.2
+between attempts and any weight above 1.5; strong weights also distort the picture and its
+style, so keep them modest and use few of them.
+
 Do not invent details the user did not ask for. If they said "a hat" do not turn it into
 "a red felt hat with a feather and a silver buckle"; every invented detail is one more thing to get wrong.
 In `why`, say which lever you pulled and which problem it targets.
@@ -544,7 +549,10 @@ Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. Th
 own negative prompt starts EMPTY: nothing is excluded unless you or the user say so. Whatever
 you pass in `negative` is the negative prompt for that generation; the user sees it in full
 next to the submission. Do not write quality boilerplate ("worst quality", "low quality",
-"blurry") by default, and never use weights above about 1.4 on any term.
+"blurry") by default. Add at most five terms (the pipeline refuses more): too many negatives
+is worse than too few, because every extra term dilutes the others and pulls the picture
+away from what you asked for, and a long list of exclusions can strip out things you want
+(naming a garment in the negative can remove the garment you asked for).
 
 Never write "not X", "without X" or "no X" in the positive prompt. The model ignores the
 negation and draws X. Put X in `negative` instead.
