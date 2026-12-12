@@ -661,10 +661,14 @@ public class ComfyUiWorker {
         if (historyComplete(promptId)) return;
 
         if (clientId == null) {
-            // Recovery path: poll history only
+            // Recovery path: poll history only. A restarted ComfyUI has forgotten the job, and waiting
+            // twelve minutes for it would hold up every generation behind it (one worker handles them in turn).
             for (int i = 0; i < 360; i++) {
-                Thread.sleep(2000);
+                if (i > 0) Thread.sleep(2000);
                 if (historyComplete(promptId)) return;
+                if (i % 5 == 0 && !comfyKnowsPrompt(promptId))
+                    throw new RuntimeException("ComfyUI no longer has prompt " + promptId
+                            + " (it was probably restarted); the generation was lost");
             }
             throw new RuntimeException("Timed out waiting for ComfyUI prompt " + promptId);
         }
@@ -698,6 +702,21 @@ public class ComfyUiWorker {
             if (!done.isDone() && historyComplete(promptId)) done.complete(null);
         }
         if (!done.isDone()) throw new RuntimeException("Timed out waiting for ComfyUI prompt " + promptId);
+    }
+
+    /** Whether ComfyUI has the prompt running or waiting. A failed check counts as "yes": it is logged, never a verdict. */
+    private boolean comfyKnowsPrompt(String promptId) {
+        try {
+            JsonNode q = comfyClient.get().uri("/queue").retrieve().body(JsonNode.class);
+            if (q == null) return true;
+            for (String key : new String[]{"queue_running", "queue_pending"})
+                for (JsonNode item : q.path(key))
+                    if (item.isArray() && item.size() > 1 && promptId.equals(item.get(1).asText())) return true;
+            return false;
+        } catch (Exception e) {
+            log.warning("Could not ask ComfyUI whether it still has prompt " + promptId + ": " + e);
+            return true;
+        }
     }
 
     private boolean historyComplete(String promptId) {
