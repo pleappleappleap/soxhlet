@@ -297,18 +297,14 @@ public class ConversationAgent implements Runnable {
             JsonNode choice  = response.path("choices").path(0);
             JsonNode message = choice.path("message");
 
-            // A tool call written out as text is turned into a real one, so it is carried out.
-            if (!message.path("tool_calls").isArray() || message.path("tool_calls").isEmpty()) {
-                java.util.Optional<ArrayNode> written =
-                        ToolCallText.extract(message.path("content").asText(""), mgr.mapper);
-                if (written.isPresent()) {
-                    ObjectNode fixed = ((ObjectNode) message).deepCopy();
-                    fixed.putNull("content");
-                    fixed.set("tool_calls", written.get());
-                    message = fixed;
-                    log.info("Model wrote a tool call as text; carried out as a tool call ["
-                            + conversationId.substring(0, 8) + "]");
-                }
+            // A tool call written out as text is never carried out. The model is told off and must make a real call.
+            if ((!message.path("tool_calls").isArray() || message.path("tool_calls").isEmpty())
+                    && WrittenToolCall.looksLike(message.path("content").asText(""), mgr.mapper)) {
+                log.warning("Model wrote a tool call as text; not carried out [" + conversationId.substring(0, 8) + "]");
+                conversation.add((ObjectNode) message.deepCopy());
+                conversation.add(mgr.mapper.createObjectNode().put("role", "user").put("content", WrittenToolCall.CORRECTION));
+                forceToolUse = true;
+                continue;
             }
 
             conversation.add((ObjectNode) message.deepCopy());
