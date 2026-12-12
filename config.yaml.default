@@ -127,9 +127,12 @@ tactical:
     server_url: http://localhost:12001/v1
     model_name: default
     # ── macOS: MLX model directory (served by mlx_lm.server) ─────────────────
-    # 35B total, 3B active (MoE A3B). 4.4-bit MSQ ≈ 22 GB — fits alongside loop.
-    name: Huihui-Qwen3.6-35B-A3B-abliterated-4.4bit-msq
-    source: hf:mlx-community/Huihui-Qwen3.6-35B-A3B-abliterated-4.4bit-msq
+    # Qwen4 35B total, 3B active (MoE A3B), multimodal: the agent looks at each image itself.
+    # Huihui's abliteration (layers 3-31 only), MLX oQ4e mixed-precision 4-bit, ≈ 33 GB on disk and
+    # ≈ 36 GB in memory. About half the decode speed of the Qwen3.6 4.4-bit it replaced (≈ 44 vs 85 tok/s).
+    # The first request after a start loads the model, so /v1/models is empty until then.
+    name: Huihui-Qwen4-35B-A3B-abliterated-oQ4e-mtp
+    source: hf:youtonghy/Huihui-Qwen4-35B-A3B-abliterated-oQ4e-mtp
     # ── Linux: GGUF served by llama.cpp's llama-server, experts in system RAM ──
     # Chosen to minimise GPU memory. The attention and shared layers run on the GPU;
     # the MoE expert weights stay in system RAM. That costs speed, not quality.

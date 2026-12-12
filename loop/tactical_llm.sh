@@ -16,6 +16,8 @@ SOXHLET_ROOT="${SOXHLET_ROOT:-$(dirname "$LOOP_DIR")}"
 export SOXHLET_ROOT
 . "$LOOP_DIR/lib/component.sh"
 
+curl=/usr/bin/curl
+
 _resolve() {
     LLM_SERVER_URL=$(yq '.tactical.model.server_url // "http://localhost:12001/v1"' "$CFG" 2>/dev/null)
     : "${LLM_SERVER_URL:=http://localhost:12001/v1}"
@@ -42,6 +44,29 @@ _resolve() {
     LLM_MODEL="$LLM_DIR/$LLM_NAME"
 }
 
+# mlx_vlm.server loads its model on the first request and lists no model before then. The pipeline
+# learns the model name from /v1/models when it starts, so a model that is not loaded yet leaves it
+# with a name the server cannot use. This sends a one-token request to load the model. It runs in the
+# background; "healthy" for this component means a model is listed, which happens once it has loaded.
+_warm() {
+    _n=0
+    until $curl -sf --max-time 5 "http://localhost:${LLM_PORT}/v1/models" >/dev/null 2>&1; do
+        _n=$((_n + 1))
+        if [ "$_n" -ge 120 ]; then
+            echo "tactical_llm warm-up: the server did not answer within 120s" >&2
+            return 1
+        fi
+        sleep 1
+    done
+    _body=$(printf '{"model":"%s","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}' "$LLM_MODEL")
+    if ! $curl -sf --max-time 900 -H 'Content-Type: application/json' -d "$_body" \
+            "http://localhost:${LLM_PORT}/v1/chat/completions" >/dev/null; then
+        echo "tactical_llm warm-up: the model could not be loaded from $LLM_MODEL" >&2
+        return 1
+    fi
+    echo "tactical_llm warm-up: model loaded"
+}
+
 _start() {
     _resolve
     if [ "$LLM_BACKEND" = "mlx" ]; then
@@ -54,6 +79,7 @@ _start() {
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
             --host 0.0.0.0
+        _warm >>"$PIDDIR/tactical_llm.log" 2>&1 &
     elif [ "$LLM_BACKEND" = "vllm" ]; then
         # NVFP4 checkpoint on Blackwell. Untested. Tool calling is enabled because
         # the pipeline's agent uses OpenAI-style tools; the FP8 KV cache halves
@@ -104,7 +130,7 @@ case "${1:-status}" in
     status)  component_status tactical_llm ;;
     health)
         _resolve
-        if component_check_healthy "http://localhost:${LLM_PORT}/v1/models"; then
+        if component_check_healthy "http://localhost:${LLM_PORT}/v1/models" '"id"'; then
             printf "%-22s %s\n" "tactical_llm" "healthy"
         else
             printf "%-22s %s\n" "tactical_llm" "not ready"

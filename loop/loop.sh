@@ -165,7 +165,7 @@ _start() {
     "$LOOP_DIR/clip_scorer.sh" start
 
     component_wait_healthy "${_COMFYUI_URL}/system_stats"             "ComfyUI"         180      & _w1=$!
-    component_wait_healthy "${_LLM_BASE}/v1/models"                   "tactical_llm"    300      & _w2=$!
+    component_wait_healthy "${_LLM_BASE}/v1/models"                   "tactical_llm"    300 '"id"' & _w2=$!
     component_wait_healthy "http://localhost:${_CLIP_PORT}/health"     "clip-scorer"      60      & _w3=$!
 
     _start_ok=0
@@ -239,7 +239,7 @@ _status() {
 _health_rows() {
     local ok=0
     component_health_row comfyui      "${_COMFYUI_URL}/system_stats"            || ok=1
-    component_health_row tactical_llm "${_LLM_BASE}/v1/models"                  || ok=1
+    component_health_row tactical_llm "${_LLM_BASE}/v1/models" '"id"'           || ok=1
     component_health_row clip_scorer  "http://localhost:${_CLIP_PORT}/health"   || ok=1
     component_health_row pipeline     "$_PIPELINE_HEALTH" '"UP"'                || ok=1
     return $ok
@@ -267,7 +267,7 @@ _unit_start() {
         comfyui)      "$LOOP_DIR/comfyui.sh" start
                       component_wait_healthy "${_COMFYUI_URL}/system_stats" "ComfyUI" 180 ;;
         tactical_llm) "$LOOP_DIR/tactical_llm.sh" start
-                      component_wait_healthy "${_LLM_BASE}/v1/models" "tactical_llm" 300 ;;
+                      component_wait_healthy "${_LLM_BASE}/v1/models" "tactical_llm" 300 '"id"' ;;
         clip_scorer)  "$LOOP_DIR/clip_scorer.sh" start
                       component_wait_healthy "http://localhost:${_CLIP_PORT}/health" "clip-scorer" 60 ;;
         pipeline)     "$LOOP_DIR/pipeline.sh" start

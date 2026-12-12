@@ -137,9 +137,9 @@ All platforms       & Free disk       & 100\,GB            & 200\,GB \\
 \end{tabular}
 \end{center}
 
-In loop mode the pipeline needs roughly 40\,GB of model weights on macOS, all in
+In loop mode the pipeline needs roughly 50\,GB of model weights on macOS, all in
 unified memory (ComfyUI with an SD~1.5/SDXL/Flux checkpoint $\approx$7--14\,GB;
-tactical LLM $\approx$22\,GB; scorers $\approx$8--11\,GB). On Linux the
+tactical LLM $\approx$33--36\,GB; scorers $\approx$8--11\,GB). On Linux the
 tactical LLM's expert weights stay in system RAM, so the GPU needs only the
 other components plus a few GB for the LLM's attention layers and cache. The
 tactical LLM is a sparse MoE model (35B total, $\sim$3B active per forward
@@ -309,7 +309,8 @@ ComfyUI reports as installed.
 \subsubsection{Tactical LLM}
 
 Sparse MoE (35B total, $\sim$3B active), on port 12001 (OpenAI-compatible
-API). On macOS it is an MLX 4-bit model served by \texttt{mlx\_lm.server}. On
+API). On macOS it is Qwen4-35B-A3B in an MLX mixed-precision 4-bit build (oQ4e) served by
+\texttt{mlx\_vlm.server}, which gives it vision and tool calls. On
 Linux the default is a Q4\_K\_M GGUF served by \texttt{llama-server} from
 llama.cpp, with the MoE expert weights kept in system RAM
 (\texttt{n\_cpu\_moe: all}) so that the GPU holds only the attention and shared
@@ -1203,9 +1204,9 @@ share in particular needs measuring.
 ComfyUI + checkpoint     & Image generation                & $\sim$7--14\,GB     & $\sim$7--14\,GB VRAM \\
 clip\_scorer (Python)    & Prompt adherence, embedding     & $\sim$1.7\,GB       & $\sim$1.7\,GB VRAM \\
 Tactical LLM, GPU part   & Attention, shared layers, cache & (included below)    & $\sim$3--6\,GB VRAM \\
-Tactical LLM, expert weights & Conversation agent          & $\sim$22\,GB (MLX 4-bit, total) & $\sim$18--20\,GB system RAM \\
+Tactical LLM, expert weights & Conversation agent          & $\sim$33--36\,GB (MLX oQ4e, total) & $\sim$18--20\,GB system RAM \\
 \midrule
-\textbf{GPU total (Loop)} &                                & $\sim$37--44\,GB    & $\sim$21--31\,GB VRAM \\
+\textbf{GPU total (Loop)} &                                & $\sim$42--52\,GB    & $\sim$21--31\,GB VRAM \\
 \midrule
 Spring Boot pipeline     & REST, WebSocket, JMS            & $\sim$200\,MB       & system RAM \\
 Artemis, PostgreSQL, SearXNG (K3s) & Middleware            & $\sim$700\,MB       & system RAM \\
