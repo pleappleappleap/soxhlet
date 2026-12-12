@@ -91,4 +91,9 @@ the pipeline, so changes take effect after `soxhlet.sh restart`. The CLIP
 threshold is enforced by the `Scorer`. The accept thresholds are written into
 the agent's context and applied by the agent itself.
 
+`tactical.prompt` chooses the agent's system prompt: `full` (the default,
+`tactical-llm/system_prompt.md`) or `minimal` (`tactical-llm/system_prompt_minimal.md`:
+look at each image, check it against the user's own words, retry without asking).
+The guards in the code apply to both. Any other value stops `loop.sh` with an error.
+
 See ARCHITECTURE.pdf for the calibration procedure.

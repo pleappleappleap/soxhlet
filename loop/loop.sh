@@ -61,6 +61,14 @@ _TACTICAL_MAX_INPAINTS=$(yq '.tactical.decisions.max_inpaints // 2' "$CFG" 2>/de
 : "${_TACTICAL_MAX_INPAINTS:=2}"
 _TACTICAL_ACCEPT_CLIP=$(yq '.tactical.decisions.accept_clip_min // 0.30' "$CFG" 2>/dev/null)
 : "${_TACTICAL_ACCEPT_CLIP:=0.30}"
+_TACTICAL_PROMPT=$(yq '.tactical.prompt // "full"' "$CFG" 2>/dev/null)
+: "${_TACTICAL_PROMPT:=full}"
+case "$_TACTICAL_PROMPT" in
+    full)    _TACTICAL_PROMPT_FILE="$SOXHLET_ROOT/loop/tactical-llm/system_prompt.md" ;;
+    minimal) _TACTICAL_PROMPT_FILE="$SOXHLET_ROOT/loop/tactical-llm/system_prompt_minimal.md" ;;
+    *)       echo "loop.sh: tactical.prompt in $CFG must be 'full' or 'minimal', not '$_TACTICAL_PROMPT'" >&2
+             exit 1 ;;
+esac
 _STRATEGIC_URL=$(yq '.strategic.model.server_url // "http://localhost:12005/v1"' "$CFG" 2>/dev/null)
 : "${_STRATEGIC_URL:=http://localhost:12005/v1}"
 _STRATEGIC_MODEL=$(yq '.strategic.model.model_name // "default"' "$CFG" 2>/dev/null)
@@ -85,6 +93,7 @@ export TACTICAL_LLM_MAX_TOKENS_THINKING="$_TACTICAL_MAX_TOKENS_THINKING"
 export TACTICAL_LLM_DECISIONS_MAX_RETRIES="$_TACTICAL_MAX_RETRIES"
 export TACTICAL_LLM_DECISIONS_MAX_INPAINTS="$_TACTICAL_MAX_INPAINTS"
 export TACTICAL_LLM_DECISIONS_ACCEPT_CLIP_MIN="$_TACTICAL_ACCEPT_CLIP"
+export TACTICAL_LLM_SYSTEM_PROMPT_FILE="$_TACTICAL_PROMPT_FILE"
 export STRATEGIC_LLM_URL="$_STRATEGIC_URL"
 export STRATEGIC_LLM_MODEL="$_STRATEGIC_MODEL"
 export SIDECARS_CLIP_SCORER_URL="http://localhost:${_CLIP_PORT}"

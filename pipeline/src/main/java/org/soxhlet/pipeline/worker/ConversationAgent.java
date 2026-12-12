@@ -2458,6 +2458,8 @@ public class ConversationAgent implements Runnable {
         try {
             return Files.readString(mgr.systemPromptPath);
         } catch (Exception e) {
+            log.severe("Cannot read the system prompt " + mgr.systemPromptPath + ": " + e
+                    + " - running on a one-line fallback prompt");
             return "You are a tactical image generation agent. Output JSON decisions only.";
         }
     }

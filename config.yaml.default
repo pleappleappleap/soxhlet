@@ -118,6 +118,12 @@ system:
   homebrew_prefix: auto   # auto | /opt/homebrew (Apple Silicon) | /usr/local (Intel)
 
 tactical:
+  # Which system prompt the agent runs with:
+  #   full     loop/tactical-llm/system_prompt.md (every rule spelled out; the default)
+  #   minimal  loop/tactical-llm/system_prompt_minimal.md (look at the image, check it against
+  #            the user's own words, retry without asking; the guards in the code stay on)
+  # Takes effect at the next `soxhlet.sh restart`.
+  prompt: full
   model:
     dir: auto         # auto: {paths.scorers}/models/tactical
     context_length: 32768
