@@ -317,40 +317,40 @@ public class ConversationAgent implements Runnable {
                     String toolName   = toolCall.path("function").path("name").asText();
                     String argsJson   = toolCall.path("function").path("arguments").asText("{}");
 
-                    // If the model called a decision name (await_input, accept, give_up, escalate)
-                    // as a tool instead of emitting it as JSON, treat it as the actual decision.
+                    // Finishing a turn is a tool call: accept, give_up, await_input or escalate.
                     if ("await_input".equals(toolName) || "accept".equals(toolName)
                             || "give_up".equals(toolName) || "escalate".equals(toolName)) {
-                        try {
-                            JsonNode decArgs = mgr.mapper.readTree(argsJson);
-                            String decMsg = decArgs.path("message").asText("").strip();
-                            if (!decMsg.isEmpty()) {
-                                if ("await_input".equals(toolName) || "escalate".equals(toolName))
-                                    log.warning("Model called '" + toolName + "' as a tool — treating as JSON decision");
-                                ObjectNode decision = mgr.mapper.createObjectNode();
-                                decision.put("decision", toolName);
-                                decision.set("message", decArgs.get("message"));
-                                if (decArgs.has("image_uuid")) decision.set("image_uuid", decArgs.get("image_uuid"));
-                                if (decArgs.has("reasoning"))  decision.set("reasoning",  decArgs.get("reasoning"));
-                                decision.put("confidence", 0.8);
-                                String refused = acceptRefusal(decision);
-                                if (refused != null) {
-                                    conversation.add(toolResultMessage(toolCallId, refused));
-                                    continue;
-                                }
-                                return decision;
-                            }
-                        } catch (Exception ignored) {}
-                        // Empty message — model is stuck in tool_choice:required and can't emit JSON.
-                        // Back off forcing so the next iteration allows a proper JSON decision.
-                        log.warning("Model called '" + toolName + "' as tool with empty message — releasing tool_choice constraint");
-                        forceToolUse = false;
-                        conversation.add(mgr.mapper.createObjectNode()
-                                .put("role", "tool")
-                                .put("tool_call_id", toolCall.path("id").asText())
-                                .put("content", "Output your proposal as a JSON decision: "
-                                        + "{\"decision\":\"await_input\",\"message\":\"<your question>\"}"));
-                        break; // break inner loop, continue outer loop with forceToolUse=false
+                        JsonNode decArgs;
+                        try { decArgs = mgr.mapper.readTree(argsJson); }
+                        catch (Exception e) { decArgs = mgr.mapper.createObjectNode(); }
+                        String decMsg = decArgs.path("message").asText("").strip();
+                        if (decMsg.isEmpty()) {
+                            log.warning("Model called '" + toolName + "' without a message");
+                            conversation.add(toolResultMessage(toolCallId, "`" + toolName + "` needs a `message`: what the "
+                                    + "user should read. Call it again with one."));
+                            continue;
+                        }
+                        if (!lastChance && "await_input".equals(toolName) && !decMsg.contains("?")) {
+                            log.warning("Model called await_input without a question ("
+                                    + decMsg.substring(0, Math.min(80, decMsg.length())) + ")");
+                            conversation.add(toolResultMessage(toolCallId, "await_input is only for a question the user "
+                                    + "must answer before you can continue. This message has no question. If you are "
+                                    + "announcing what you will do, do it: call the tool. If you have finished, call "
+                                    + "accept or give_up."));
+                            continue;
+                        }
+                        ObjectNode decision = mgr.mapper.createObjectNode();
+                        decision.put("decision", toolName);
+                        decision.set("message", decArgs.get("message"));
+                        if (decArgs.has("image_uuid")) decision.set("image_uuid", decArgs.get("image_uuid"));
+                        if (decArgs.has("reasoning"))  decision.set("reasoning",  decArgs.get("reasoning"));
+                        decision.put("confidence", 0.8);
+                        String refused = acceptRefusal(decision);
+                        if (refused != null) {
+                            conversation.add(toolResultMessage(toolCallId, refused));
+                            continue;
+                        }
+                        return decision;
                     }
 
                     // Cap search_web at 5 calls per turn — the model must propose after
@@ -389,10 +389,9 @@ public class ConversationAgent implements Runnable {
                                     .put("role", "user")
                                     .put("content",
                                             "You are stuck in a loop and have ignored repeated warnings. "
-                                            + "You MUST now emit a JSON decision and stop calling tools. "
-                                            + "Options: {\"decision\":\"give_up\",\"image_uuid\":\"<last uuid>\",\"message\":\"...\"} "
-                                            + "if generation is failing, or {\"decision\":\"await_input\",\"message\":\"...\"} "
-                                            + "to ask the user for direction. Do not call any more tools."));
+                                            + "You MUST now finish: call give_up (with the last image_uuid and a message) if "
+                                            + "generation is failing, or call await_input (with a message that asks a question) "
+                                            + "to ask the user for direction. Call no other tool."));
                             break; // break inner toolCalls loop, continue outer reasoning loop
                         }
                         ObjectNode toolResult = mgr.mapper.createObjectNode();
@@ -419,7 +418,7 @@ public class ConversationAgent implements Runnable {
                                         "[WHY REQUIRED] This conversation already has an image, so this is a retry. "
                                         + "Call submit_generation again with a `why` argument: one or two sentences "
                                         + "saying which problems from your assessment this change addresses and what "
-                                        + "you changed. If the last image already meets the intent, emit accept instead.");
+                                        + "you changed. If the last image already meets the intent, call accept instead.");
                                 conversation.add(toolResult);
                                 continue;
                             }
@@ -502,7 +501,7 @@ public class ConversationAgent implements Runnable {
                                 conversation.add(toolResultMessage(toolCallId,
                                         "[DUPLICATE PROMPT] This exact prompt, negative and settings have already been "
                                         + "sampled " + seen + " times, each with a different random seed. A third sample "
-                                        + "tells you little. If the image you assessed meets the intent, emit accept "
+                                        + "tells you little. If the image you assessed meets the intent, call accept "
                                         + "with its image_uuid. Otherwise change something: the prompt, the negative, the "
                                         + "settings or the model."));
                                 continue;
@@ -587,7 +586,8 @@ public class ConversationAgent implements Runnable {
                     forceToolUse = true;
                     conversation.add(mgr.mapper.createObjectNode()
                             .put("role", "user")
-                            .put("content", "Call the appropriate tool now, or output your JSON decision."));
+                            .put("content", "Call the appropriate tool now. To ask the user something call await_input; "
+                                    + "to finish call accept or give_up."));
                     continue;
                 }
                 // Last chance exhausted - surface as await_input so the user sees it.
@@ -686,10 +686,28 @@ public class ConversationAgent implements Runnable {
                 "Poll for the scoring result of a submitted generation. Blocks (polls every 15s) until " +
                 "scoring is complete, the generation fails, or 10 minutes elapse. Returns a [SCORING RESULT] " +
                 "block with the CLIP score, north-star similarity and budget remaining, and then shows you the image " +
-                "itself in a follow-up message. Look at it, call record_assessment, then emit accept (with image_uuid), give_up (with image_uuid), " +
+                "itself in a follow-up message. Look at it, call record_assessment, then call accept (with image_uuid), give_up (with image_uuid), " +
                 "or call submit_generation again with a revised prompt.",
                 Map.of("image_uuid", "The image_uuid returned by submit_generation"),
                 List.of("image_uuid")));
+
+        tools.add(buildTool("await_input",
+                "Ask the user something and wait for their answer. Use it only for a question the user must answer " +
+                "before you can continue (which image to keep, what to change, approval to install a model or change " +
+                "your prompt). It is not for announcing what you are about to do: do that thing. When the question is " +
+                "about an image, give its image_uuid, so the user sees the picture under your message.",
+                Map.of("message",    "The question, in plain words. One focused question",
+                       "image_uuid", "(optional) the image the question is about",
+                       "reasoning",  "Internal reasoning, not shown to the user"),
+                List.of("message")));
+
+        tools.add(buildTool("escalate",
+                "Hand the decision to the strategic reviewer when you cannot make it alone (the direction contradicts " +
+                "the stated goal, or good images keep feeling wrong in a way you cannot diagnose). Describe your " +
+                "uncertainty in `reasoning`.",
+                Map.of("message",   "What you tell the user about why you are escalating",
+                       "reasoning", "Your uncertainty, for the reviewer"),
+                List.of("message")));
 
         tools.add(buildTool("accept",
                 "Accept an image as the result for this request. Use it when the image meets the intent. " +
@@ -1266,7 +1284,7 @@ public class ConversationAgent implements Runnable {
                    "No checkpoints are installed. You cannot generate without one.\n" +
                    "Follow the install_model protocol: call get_available_models() to confirm, " +
                    "call search_web to find the right checkpoint for the user's creative goal, " +
-                   "propose ONE specific model with repo_id and filename, then emit await_input " +
+                   "propose ONE specific model with repo_id and filename, then call await_input " +
                    "to get explicit user approval before calling install_model.";
         }
 
@@ -1566,7 +1584,7 @@ public class ConversationAgent implements Runnable {
         }
         return "[INSTALL BLOCKED]\n" +
                "You called install_model without first proposing the model to the user.\n" +
-               "You MUST emit await_input that describes the model you want to install " +
+               "You MUST call await_input with a message that describes the model you want to install " +
                "(name, source repo, approximate size, and why it suits the user's request) " +
                "and ask for explicit approval. Only call install_model after the user approves.\n" +
                "Propose the model now.";
@@ -1780,7 +1798,7 @@ public class ConversationAgent implements Runnable {
                         + "exactly this, or tell me what to change.";
                 saveChatMessage(null, "assistant", shown);
                 mgr.chatBroadcast.sendAgentMessage(conversationId, shown);
-                return "[AWAITING APPROVAL] The proposal has been shown to the user and nothing was changed. Emit "
+                return "[AWAITING APPROVAL] The proposal has been shown to the user and nothing was changed. Call "
                         + "await_input asking the user to approve. Apply it only after they approve in their own "
                         + "message, by calling update_system_prompt with confirm=true.";
             }
@@ -1959,7 +1977,7 @@ public class ConversationAgent implements Runnable {
                             .addValue("recs",   recs,   java.sql.Types.ARRAY)
                             .addValue("id",     UUID.fromString(imageUuid)));
             if (updated == 0) return "Error: no image with image_uuid " + imageUuid;
-            return "Assessment recorded for " + imageUuid + ". Now decide: emit accept (with this image_uuid) if the "
+            return "Assessment recorded for " + imageUuid + ". Now decide: call accept (with this image_uuid) if the "
                     + "image meets the intent, give_up if the budget is spent or it cannot be fixed, or call "
                     + "submit_generation with a REVISED prompt. Do not call wait_for_result again for this image.";
         } catch (Exception e) {

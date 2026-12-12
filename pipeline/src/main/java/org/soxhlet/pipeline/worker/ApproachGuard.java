@@ -86,7 +86,7 @@ final class ApproachGuard {
                 + "of the prompt, and the image still falls short. More rewording is not fixing it, so this "
                 + "submission is refused. Change something of a different kind. Not yet tried in this request: "
                 + (untried.isEmpty() ? "nothing; every kind has been tried" : String.join("; ", untried))
-                + ". Or stop: emit await_input and tell the user plainly what is not working; they will see the "
+                + ". Or stop: call await_input and tell the user plainly what is not working; they will see the "
                 + "attempts so far.");
     }
 

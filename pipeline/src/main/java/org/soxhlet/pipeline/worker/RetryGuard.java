@@ -38,7 +38,7 @@ final class RetryGuard {
         if (last.openIssues().isEmpty()) {
             return Optional.of("[NOTHING TO FIX] Your assessment of the last image (" + last.imageUuid()
                     + ") lists no open problems, so there is nothing for another generation to improve. "
-                    + "Emit accept for it, or, if you now see a problem, record it with record_assessment.");
+                    + "Call accept for it, or, if you now see a problem, record it with record_assessment.");
         }
         if (attempts.size() >= CEILING) {
             return Optional.of("[ATTEMPT LIMIT] This request has used " + attempts.size() + " generations. "
@@ -59,7 +59,7 @@ final class RetryGuard {
 
     private static String bestAdvice(Attempt best) {
         return "The best attempt so far is " + best.imageUuid() + " (" + best.openIssues().size()
-                + " open problem(s)). Emit accept for it, or emit await_input and ask the user what to change. "
+                + " open problem(s)). Call accept for it, or call await_input and ask the user what to change. "
                 + "Do not submit another generation.";
     }
 
