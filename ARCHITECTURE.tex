@@ -502,16 +502,19 @@ the following internal components:
         Section~\ref{sec:agent}.
   \item[\texttt{Critic}] An independent reviewer on the same tactical model,
         with thinking off and a fresh context. It sees only the image and the
-        user's intent, never the agent's reasoning, and returns defects labelled
-        major or minor, plus whether each defect from the previous attempt is
-        fixed or still present. The result is stored in \texttt{images.critic}
+        user's intent, never the agent's reasoning or any earlier defects (given a
+        list of earlier defects it confirms them or moves them onto other parts
+        of the image), and returns defects labelled major or minor. Every image
+        is reviewed fresh. The result is stored in \texttt{images.critic}
         (or \texttt{critic\_error} when the review failed, so a missing
         review is never silent). It runs asynchronously;
         \texttt{wait\_for\_result} waits for it for up to 180 seconds.
   \item[\texttt{RetryGuard}] Decides in code whether a retry is making
-        progress. Progress is the critic's verdict when major defects existed,
-        otherwise the agent's own issue ledger, plus a CLIP image-similarity
-        check ($\ge 0.95$ means the same picture). Two attempts without
+        progress. No defect state is carried from one generation to the next:
+        each image is judged on its own, and only the counts are compared. A
+        retry progresses if the picture changed (CLIP similarity below
+        $0.95$) and there are fewer open problems, in the agent's list or in
+        the critic's major defects. Two attempts without
         progress stop the retries; ten attempts is a hard ceiling.
   \item[\texttt{GalleryBroadcastService}] In-process WebSocket broadcast of
         \texttt{image\_ready} and \texttt{decision} events. No broker
@@ -540,7 +543,7 @@ emits a final JSON decision object.
         \texttt{get\_workflow}, \texttt{validate\_workflow},
         \texttt{submit\_generation}, \texttt{wait\_for\_result},
         \texttt{record\_assessment} (the agent's own scores, issues,
-        recommendations and resolved defects), \texttt{search\_web} (SearXNG),
+        and recommendations), \texttt{search\_web} (SearXNG),
         \texttt{install\_model} and \texttt{wait\_for\_download},
         \texttt{check\_system\_status}, \texttt{get\_system\_prompt}, and
         \texttt{update\_system\_prompt}.
@@ -907,7 +910,7 @@ removed the fixed dimension altogether).
         \texttt{decision} (accepted $|$ give\_up),
         \texttt{clip\_score}, \texttt{agent\_scores JSONB},
         \texttt{agent\_issues}, \texttt{agent\_recs},
-        \texttt{agent\_resolved TEXT[]}, \texttt{critic JSONB},
+        \texttt{critic JSONB},
         \texttt{critic\_error}, \texttt{negative\_prompt},
         \texttt{embedding text}, \texttt{north\_star\_similarity float}.
         The legacy \texttt{artifact\_score} column remains in the schema but

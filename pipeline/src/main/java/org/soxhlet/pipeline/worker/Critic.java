@@ -58,18 +58,8 @@ public class Critic {
             """;
 
     static final String FORMAT = """
-            Reply with only JSON: {"defects": [{"text": "...", "severity": "major"|"minor"}],%s
+            Reply with only JSON: {"defects": [{"text": "...", "severity": "major"|"minor"}],
             "photorealism": n, "anatomical_coherence": n, "lighting_consistency": n}""";
-
-    static final String PREVIOUS = """
-
-            An earlier version of this image had these major defects:
-            %s
-            In "defects", list everything wrong with THIS image, including any of those that are still there.
-            In "previous", say for each of them whether it is "present" or "fixed" in this image. Those descriptions may
-            be mistaken: say "present" only if you can plainly see that exact problem now; if the thing described is not in
-            this image, say "fixed":
-            "previous": [{"text": "...", "status": "present"|"fixed"}].""";
 
     private final NamedParameterJdbcTemplate jdbc;
     private final RestClient llm;
@@ -96,10 +86,10 @@ public class Critic {
     }
 
     /** Review in the background. The outcome, or the failure, is written to the image row. */
-    public void reviewAsync(String imageUuid, String conversationId, String imagePath) {
+    public void reviewAsync(String imageUuid, String imagePath) {
         executor.submit(() -> {
             try {
-                ObjectNode result = review(imagePath, previousMajors(imageUuid, conversationId));
+                ObjectNode result = review(imagePath);
                 store(imageUuid, result.toString(), null);
                 log.info("Critic reviewed " + imageUuid + ": " + result.path("defects").size() + " defect(s)");
             } catch (Exception e) {
@@ -109,12 +99,14 @@ public class Critic {
         });
     }
 
-    private ObjectNode review(String imagePath, List<String> previousMajors) throws Exception {
+    /**
+     * Every review is made fresh. The reviewer is never shown earlier defects: given a list, it confirms
+     * them or moves them onto other parts of the image, even when they were never there.
+     */
+    private ObjectNode review(String imagePath) throws Exception {
         ImageSource.Image image = images.fetch(imagePath);
         String uri = "data:" + image.contentType() + ";base64," + Base64.getEncoder().encodeToString(image.bytes());
-        String prompt = PROMPT + "\n" + String.format(FORMAT, previousMajors.isEmpty() ? "" : " \"previous\": [...],")
-                + (previousMajors.isEmpty() ? "" : String.format(PREVIOUS, String.join("\n", previousMajors.stream()
-                        .map(s -> "- " + s).toList())));
+        String prompt = PROMPT + "\n" + FORMAT;
         String raw = "";
         for (int maxTokens : new int[]{900, 1800}) {          // one retry with more room if it was cut off
             ObjectNode body = mapper.createObjectNode();
@@ -142,28 +134,6 @@ public class Critic {
         return modelId;
     }
 
-    /** The major defects of the previous image in this request that were still present there. */
-    private List<String> previousMajors(String imageUuid, String conversationId) {
-        if (conversationId == null || conversationId.isBlank()) return List.of();
-        List<String> rows = jdbc.queryForList(
-                "SELECT critic::text FROM images WHERE conversation_id = :c AND image_uuid <> :id " +
-                "AND critic IS NOT NULL " +
-                "AND created_at < (SELECT created_at FROM images WHERE image_uuid = :id) " +
-                "AND created_at > COALESCE((SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
-                "     AND role = 'user' AND content NOT LIKE '[SCORING RESULT]%'), '-infinity') " +
-                "ORDER BY created_at DESC LIMIT 1",
-                Map.of("c", UUID.fromString(conversationId), "id", UUID.fromString(imageUuid)), String.class);
-        List<String> out = new ArrayList<>();
-        if (rows.isEmpty()) return out;
-        try {
-            for (JsonNode d : mapper.readTree(rows.get(0)).path("defects"))
-                if ("major".equals(d.path("severity").asText())) out.add(d.path("text").asText());
-        } catch (Exception e) {
-            throw new IllegalStateException("cannot read the previous review: " + e.getMessage(), e);
-        }
-        return out;
-    }
-
     private void store(String imageUuid, String criticJson, String error) {
         try {
             PGobject json = null;
@@ -182,7 +152,7 @@ public class Critic {
     }
 
     /**
-     * Turns the model's reply into {"defects":[{text,severity}], "previous":[{text,status}], "scores":{..}}.
+     * Turns the model's reply into {"defects":[{text,severity}], "scores":{..}}.
      * Accepts a code fence, or an array wrapped around the object. Throws if there is no usable defect list.
      */
     static ObjectNode parse(String raw, ObjectMapper mapper) {
@@ -208,10 +178,6 @@ public class Critic {
                 n.put("severity", "major".equals(d.path("severity").asText()) ? "major" : "minor");
             }
         }
-        ArrayNode previous = out.putArray("previous");
-        for (JsonNode p : root.path("previous"))
-            previous.addObject().put("text", p.path("text").asText(""))
-                    .put("status", "fixed".equals(p.path("status").asText()) ? "fixed" : "present");
         ObjectNode scores = out.putObject("scores");
         for (String k : new String[]{"photorealism", "anatomical_coherence", "lighting_consistency"})
             if (root.path(k).isNumber()) scores.put(k, root.path(k).asDouble());

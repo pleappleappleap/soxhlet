@@ -630,7 +630,6 @@ public class ConversationAgent implements Runnable {
                        "interaction_plausibility", "0-10: objects and figures interact plausibly",
                        "lighting_consistency",     "0-10: lighting and shadows agree with each other",
                        "issues",                   "Specific problems you can see, one per line",
-                       "resolved",                 "Retries only: problems from your previous attempt that this image fixes, one per line (empty if none)",
                        "recommendations",          "Specific prompt or parameter changes to try, one per line"),
                 List.of("image_uuid", "intent_adherence", "issues")));
 
@@ -699,9 +698,6 @@ public class ConversationAgent implements Runnable {
             for (JsonNode d : c.path("defects"))
                 s.append("  - [").append(d.path("severity").asText()).append("] ").append(d.path("text").asText()).append("\n");
             if (c.path("defects").isEmpty()) s.append("  (no defects found)\n");
-            for (JsonNode p : c.path("previous"))
-                s.append("  previous defect ").append(p.path("status").asText()).append(": ")
-                 .append(p.path("text").asText()).append("\n");
             s.append("Address every [major] defect in your next prompt, or say in your assessment why you think "
                     + "it is wrong. Minor ones usually cannot be fixed by the prompt.\n");
             return s.toString();
@@ -723,7 +719,7 @@ public class ConversationAgent implements Runnable {
     /** The images of the current request (since the user's last own message), oldest first. */
     private List<RetryGuard.Attempt> loadAttempts() {
         List<Map<String, Object>> rows = mgr.jdbc.queryForList(
-                "SELECT image_uuid, agent_scores, agent_issues, agent_resolved, critic::text AS critic, " +
+                "SELECT image_uuid, agent_scores, agent_issues, critic::text AS critic, " +
                 "       1 - (embedding::vector <=> lag(embedding) OVER (ORDER BY created_at)::vector) AS sim " +
                 "FROM images WHERE conversation_id = :c AND created_at > COALESCE(" +
                 "  (SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
@@ -738,12 +734,10 @@ public class ConversationAgent implements Runnable {
                     intent = mgr.mapper.readTree(r.get("agent_scores").toString())
                             .path("intent_adherence").asDouble(Double.NaN);
                 if (intent != null && intent.isNaN()) intent = null;
-                // Open problems are the agent's own plus the reviewer's major defects; progress is the
-                // reviewer's "fixed" verdicts or the agent's own claim.
+                // Open problems are the agent's own plus the reviewer's major defects, each image judged
+                // on its own; the guard only compares how many there are.
                 List<String> open = openIssues((java.sql.Array) r.get("agent_issues"));
-                boolean resolved = !openIssues((java.sql.Array) r.get("agent_resolved")).isEmpty();
                 int criticMajors = -1;
-                boolean criticFixed = false;
                 if (r.get("critic") != null) {
                     JsonNode c = mgr.mapper.readTree(r.get("critic").toString());
                     criticMajors = 0;
@@ -752,16 +746,12 @@ public class ConversationAgent implements Runnable {
                             open.add(d.path("text").asText());
                             criticMajors++;
                         }
-                    for (JsonNode p : c.path("previous"))
-                        if ("fixed".equals(p.path("status").asText())) criticFixed = true;
                 }
                 attempts.add(new RetryGuard.Attempt(
                         r.get("image_uuid").toString(),
                         r.get("agent_scores") != null,
                         open,
-                        resolved,
                         criticMajors,
-                        criticFixed,
                         r.get("sim") == null ? null : ((Number) r.get("sim")).doubleValue(),
                         intent));
             } catch (Exception e) {
@@ -1644,16 +1634,13 @@ public class ConversationAgent implements Runnable {
                 return "Error: intent_adherence must be a number from 0 to 10";
             String[] issues = lines(args, "issues");
             String[] recs   = lines(args, "recommendations");
-            String[] resolved = lines(args, "resolved");
             int updated = mgr.jdbc.update(
-                    "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs, " +
-                    "       agent_resolved = :resolved " +
+                    "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs " +
                     "WHERE image_uuid = :id",
                     new MapSqlParameterSource()
                             .addValue("scores", pgJson(mgr.mapper.writeValueAsString(scores)))
                             .addValue("issues", issues, java.sql.Types.ARRAY)
                             .addValue("recs",   recs,   java.sql.Types.ARRAY)
-                            .addValue("resolved", resolved, java.sql.Types.ARRAY)
                             .addValue("id",     UUID.fromString(imageUuid)));
             if (updated == 0) return "Error: no image with image_uuid " + imageUuid;
             return "Assessment recorded for " + imageUuid + ". Now decide: emit accept (with this image_uuid) if the "
@@ -1815,18 +1802,11 @@ public class ConversationAgent implements Runnable {
             int at = -1;
             for (int k = 0; k < attempts.size(); k++) if (attempts.get(k).imageUuid().equals(imageUuid)) at = k;
             if (at > 0) {
-                RetryGuard.Attempt prev = attempts.get(at - 1);
                 Double sim = attempts.get(at).similarityToPrevious();
                 if (sim != null) {
                     sb.append(String.format("%nSimilarity to your previous attempt: %.2f%s%n", sim,
                             sim >= RetryGuard.SAME_PICTURE
                                     ? " (almost the same picture: your change had little effect)" : ""));
-                }
-                if (!prev.openIssues().isEmpty()) {
-                    sb.append("\nOpen problems from your previous attempt. For each, decide whether this image fixes it. "
-                            + "List the ones it fixes in `resolved` when you call record_assessment, and keep the ones "
-                            + "that are still there in `issues`:\n");
-                    for (String p : prev.openIssues()) sb.append("  - ").append(p).append("\n");
                 }
             }
 

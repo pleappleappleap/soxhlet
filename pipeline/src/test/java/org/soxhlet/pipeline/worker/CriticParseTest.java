@@ -33,14 +33,6 @@ class CriticParseTest {
     }
 
     @Test
-    void readsThePreviousDefectStatuses() {
-        var r = Critic.parse("{\"defects\":[],\"previous\":[{\"text\":\"a\",\"status\":\"fixed\"},"
-                + "{\"text\":\"b\",\"status\":\"present\"}]}", m);
-        assertThat(r.path("previous").get(0).path("status").asText()).isEqualTo("fixed");
-        assertThat(r.path("previous").get(1).path("status").asText()).isEqualTo("present");
-    }
-
-    @Test
     void aReplyWithoutADefectListIsAnErrorNotAnEmptyReview() {
         assertThatThrownBy(() -> Critic.parse("{\"photorealism\":7}", m))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("no defects list");

@@ -18,12 +18,10 @@ final class RetryGuard {
     /**
      * One generated image of the current request, oldest first.
      * openIssues: the agent's own issues plus the reviewer's major defects.
-     * resolvedAny: the agent's claim that it fixed something from the attempt before.
      * criticMajors: how many major defects the reviewer found, or -1 if there is no review.
-     * criticFixedAny: the reviewer says an earlier major defect is now fixed.
      */
-    record Attempt(String imageUuid, boolean assessed, List<String> openIssues, boolean resolvedAny,
-                   int criticMajors, boolean criticFixedAny, Double similarityToPrevious, Double intentScore) {}
+    record Attempt(String imageUuid, boolean assessed, List<String> openIssues,
+                   int criticMajors, Double similarityToPrevious, Double intentScore) {}
 
     private RetryGuard() {}
 
@@ -53,7 +51,7 @@ final class RetryGuard {
                     && latest.similarityToPrevious() >= SAME_PICTURE;
             return Optional.of("[NO PROGRESS] The last " + streak + " attempts made no progress: "
                     + (samePicture ? "the picture is almost identical to the one before. "
-                                   : "none of the earlier problems was resolved. ")
+                                   : "the number of problems did not go down. ")
                     + bestAdvice(best));
         }
         return Optional.empty();
@@ -66,20 +64,17 @@ final class RetryGuard {
     }
 
     /**
-     * Whether an attempt, compared with the one before it, got anywhere. When the reviewer found major
-     * defects in the earlier image, only the reviewer's verdict counts: the agent's own claim that it
-     * fixed something does not override a reviewer who says the major defect is still there.
-     * Otherwise (nothing major, or no review) the agent's ledger decides.
+     * Whether an attempt, compared with the one before it, got anywhere. Every image is judged on its own:
+     * nothing about the earlier image's defects is handed to the agent or the reviewer. Only the counts
+     * are compared. The picture must have changed, and there must be fewer problems than before, either
+     * in the agent's list or in the reviewer's major defects.
      */
     private static boolean madeProgress(Attempt prev, Attempt cur) {
         boolean changed = cur.similarityToPrevious() == null || cur.similarityToPrevious() < SAME_PICTURE;
-        boolean improved;
-        if (prev.criticMajors() > 0 && cur.criticMajors() >= 0) {
-            improved = cur.criticFixedAny() || cur.criticMajors() < prev.criticMajors();
-        } else {
-            improved = cur.resolvedAny() || cur.openIssues().size() < prev.openIssues().size();
-        }
-        return changed && improved;
+        boolean fewerIssues = cur.openIssues().size() < prev.openIssues().size();
+        boolean fewerMajors = prev.criticMajors() >= 0 && cur.criticMajors() >= 0
+                && cur.criticMajors() < prev.criticMajors();
+        return changed && (fewerIssues || fewerMajors);
     }
 
     private static int stallStreak(List<Attempt> attempts) {

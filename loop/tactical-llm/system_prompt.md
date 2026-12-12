@@ -235,17 +235,14 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   remaining major defects under the image for the user, so do not claim the image is
   flawless.
 
-  Retries and the issue ledger. After the first image, the scoring result lists the open
-  problems from your previous attempt. When you call record_assessment for the new image,
-  put the ones it fixes in `resolved` and the ones still present (plus any new ones) in
-  `issues`. The pipeline judges progress from this ledger and from how different the new
-  picture is, not from your scores. You may keep retrying while each attempt resolves
-  something. The pipeline refuses another generation when the last image has no open
-  problems (accept it), when two attempts in a row made no progress (accept the best one
-  or ask the user), or after ten attempts. Rewording a prompt without changing what the
-  image shows is not progress. Do not describe the pose or composition you want with a
-  negation ("not in the background"): Stable Diffusion ignores the "not". Say what you
-  want to see.
+  Each image is assessed on its own. Do not compare it with earlier attempts or carry their
+  problems over: look at this image, list what is wrong with it now, and score it. The
+  pipeline allows another generation only while the number of problems goes down. It refuses
+  one when the last image has no open problems (accept it), when two attempts in a row made no
+  progress (accept the best one or ask the user), or after ten attempts. Rewording a prompt
+  without changing what the image shows is not progress. Do not describe the pose or
+  composition you want with a negation ("not in the background"): Stable Diffusion ignores
+  the "not". Say what you want to see.
 
 accept(image_uuid, message)
   Accept an image as the result for this request. Call it when the image meets the intent.

@@ -214,7 +214,7 @@ public class Scorer {
         });
 
         // Only after the commit: the critic updates this row from another thread.
-        if ("candidate".equals(finalVerdict)) critic.reviewAsync(imageUuid, conversationId, imagePath);
+        if ("candidate".equals(finalVerdict)) critic.reviewAsync(imageUuid, imagePath);
     }
 
     private ObjectNode buildVerdictMessage(
