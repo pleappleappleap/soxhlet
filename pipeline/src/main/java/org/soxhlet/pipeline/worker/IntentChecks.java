@@ -63,15 +63,26 @@ public class IntentChecks {
             sb.append(i - from + 1).append(". ").append(m.length() > 600 ? m.substring(0, 600) + "..." : m).append("\n");
         }
         if (modelId == null) modelId = ConversationAgent.resolveModelId(cfg.getModel(), llm, mapper);
-        ObjectNode body = mapper.createObjectNode();
-        body.put("model", modelId);
-        body.put("temperature", 0);
-        body.put("max_tokens", 300);
-        body.putObject("chat_template_kwargs").put("enable_thinking", false);
-        body.putArray("messages").addObject().put("role", "user").put("content", sb.toString());
-        JsonNode resp = llm.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
-                .body(mapper.writeValueAsBytes(body)).retrieve().body(JsonNode.class);
-        return parse(resp.path("choices").path(0).path("message").path("content").asText(""), mapper);
+        String ask = sb.toString();
+        for (int attempt = 1; ; attempt++) {
+            ObjectNode body = mapper.createObjectNode();
+            body.put("model", modelId);
+            body.put("temperature", 0);
+            body.put("max_tokens", 300);
+            body.putObject("chat_template_kwargs").put("enable_thinking", false);
+            body.putArray("messages").addObject().put("role", "user").put("content", ask);
+            JsonNode resp = llm.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                    .body(mapper.writeValueAsBytes(body)).retrieve().body(JsonNode.class);
+            String reply = resp.path("choices").path(0).path("message").path("content").asText("");
+            try {
+                return parse(reply, mapper);
+            } catch (IllegalArgumentException e) {
+                if (attempt >= 2) throw e;
+                // One more try, told why the first answer was refused.
+                ask = sb + "\nYour earlier reply was refused: " + e.getMessage() + ". Reply again with only the JSON, "
+                        + "and keep every value a short phrase.";
+            }
+        }
     }
 
     /** The model's reply as {setting, subject, clothing}; throws IllegalArgumentException with the reason if unusable. */
@@ -94,7 +105,9 @@ public class IntentChecks {
             if (!v.isTextual()) throw new IllegalArgumentException("\"" + k + "\" is not text");
             String t = v.asText().strip();
             if (t.isEmpty() || t.equalsIgnoreCase("null") || t.equalsIgnoreCase("none")) { out.putNull(k); continue; }
-            if (t.length() > 100) throw new IllegalArgumentException("\"" + k + "\" is not a short phrase");
+            // Only the setting is compared with images, so it must be short; the others are shown to the user.
+            if (t.length() > ("setting".equals(k) ? 100 : 250))
+                throw new IllegalArgumentException("\"" + k + "\" is not a short phrase");
             out.put(k, t);
             any = true;
         }

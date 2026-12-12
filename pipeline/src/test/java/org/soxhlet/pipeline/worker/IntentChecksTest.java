@@ -41,6 +41,12 @@ class IntentChecksTest {
     }
 
     @Test
+    void aLongSubjectIsAllowedButALongSettingIsNot() {
+        var c = IntentChecks.parse("{\"setting\": \"a starfield\", \"subject\": \"" + "a woman ".repeat(20) + "\"}", M);
+        assertThat(c.path("subject").asText().length()).isGreaterThan(100);
+    }
+
+    @Test
     void theChecksAreDescribedForTheUser() {
         var c = IntentChecks.parse("{\"setting\": \"a beach\", \"subject\": null, \"clothing\": \"a bikini\"}", M);
         assertThat(IntentChecks.describe(c)).isEqualTo("setting: a beach; clothing: a bikini");

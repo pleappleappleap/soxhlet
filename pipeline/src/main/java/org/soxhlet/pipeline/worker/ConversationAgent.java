@@ -2002,16 +2002,16 @@ public class ConversationAgent implements Runnable {
                 mgr.jdbc.update("INSERT INTO request_checks (conversation_id, checks) VALUES (:c, :j)",
                         new MapSqlParameterSource().addValue("c", UUID.fromString(conversationId))
                                 .addValue("j", pgJson(checks.toString())));
-                announce("What I will check each image against, from your words (recorded only for now; nothing "
-                        + "is rejected on it): " + IntentChecks.describe(checks) + ". Tell me if that is wrong.");
+                announce("Image checks: from your words, each image will be compared with these (recorded only for "
+                        + "now; nothing is rejected on it): " + IntentChecks.describe(checks) + ". Tell me if that is wrong.");
             } catch (Exception e) {
                 log.severe("Could not work out the checks of " + conversationId + ": " + e);
                 try {
                     mgr.jdbc.update("INSERT INTO request_checks (conversation_id, error) VALUES (:c, :e)",
                             Map.of("c", UUID.fromString(conversationId), "e", String.valueOf(e.getMessage())));
                 } catch (Exception ignored) { /* already logged above */ }
-                announce("I could not work out what to check each image against from your request ("
-                        + e.getMessage() + "), so no setting check is recorded for now.");
+                announce("Image checks: the step that works out what to compare each image with failed ("
+                        + e.getMessage() + "). This is not the agent's doing. No setting check is recorded for now.");
             }
         });
     }
