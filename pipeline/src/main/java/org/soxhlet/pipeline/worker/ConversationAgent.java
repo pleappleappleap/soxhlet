@@ -1653,6 +1653,10 @@ public class ConversationAgent implements Runnable {
                         downloadExpectedSizes.remove(filename);
                         downloadDestDirs.remove(filename);
                         log.info("wait_for_download: " + filename + " ready");
+                        // The last poll may have caught the file part-way; show it as complete.
+                        String done = humanBytes(found.get().toFile().length());
+                        mgr.chatBroadcast.sendProgress(conversationId, String.format(
+                                "**%s** - %s / %s [%s] 100%%", filename, done, done, "#".repeat(20)));
                         mgr.chatBroadcast.sendChunk(conversationId, "**" + filename + "** is ready.");
                         return "Ready: " + filename + " found. Call get_available_models() and proceed.";
                     }
