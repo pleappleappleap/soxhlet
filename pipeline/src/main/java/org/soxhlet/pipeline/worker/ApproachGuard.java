@@ -90,6 +90,16 @@ final class ApproachGuard {
                 + "attempts so far.");
     }
 
+    /** The most times the same prompt, negative and settings may be sampled (each time with a new random seed). */
+    static final int MAX_SAMPLES = 2;
+
+    /** How many earlier attempts used exactly what the proposal would use. */
+    static int samples(List<Use> attempts, Use proposed) {
+        int n = 0;
+        for (Use u : attempts) if (kinds(u, proposed).isEmpty()) n++;
+        return n;
+    }
+
     /** The kinds of change (other than rewording) already used somewhere in this request's attempts. */
     static Set<Kind> usedKinds(List<Use> attempts) {
         Set<Kind> used = EnumSet.noneOf(Kind.class);

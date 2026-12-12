@@ -254,8 +254,6 @@ public class ConversationAgent implements Runnable {
         Map<String, Integer> toolNameCounts = new java.util.HashMap<>();
         // Count total loop-detection fires; after threshold force a terminal decision.
         int loopDetectionFires = 0;
-        // Track prompts submitted this turn — submit_generation must vary the prompt each time.
-        Set<String> usedPrompts = new java.util.HashSet<>();
 
         for (int i = 0; i < SAFETY_LIMIT; i++) {
             boolean lastChance = (i == SAFETY_LIMIT - 1);
@@ -493,25 +491,25 @@ public class ConversationAgent implements Runnable {
                         }
                     }
 
-                    // submit_generation must use a new prompt every time.
+                    // The same prompt may be sampled twice (two seeds) to tell the prompt from the draw, not more.
                     if ("submit_generation".equals(toolName)) {
                         try {
-                            String submittedPrompt = mgr.mapper.readTree(argsJson).path("prompt").asText("").strip();
-                            if (!submittedPrompt.isEmpty() && !usedPrompts.add(submittedPrompt)) {
-                                log.warning("Duplicate prompt blocked [" + conversationId.substring(0, 8) + "]: " + submittedPrompt.substring(0, Math.min(80, submittedPrompt.length())));
-                                ObjectNode toolResult = mgr.mapper.createObjectNode();
-                                toolResult.put("role", "tool");
-                                toolResult.put("tool_call_id", toolCallId);
-                                toolResult.put("content",
-                                        "[DUPLICATE PROMPT] You already submitted this exact prompt. "
-                                        + "If the image you just assessed meets the intent, you do not need another one: "
-                                        + "emit {\"decision\":\"accept\",\"image_uuid\":\"<uuid>\",\"message\":\"...\"} now. "
-                                        + "If it does not, change the prompt meaningfully before resubmitting, "
-                                        + "using the problems you listed in record_assessment.");
-                                conversation.add(toolResult);
+                            JsonNode a = mgr.mapper.readTree(argsJson);
+                            int seen = ApproachGuard.samples(earlierUses(), proposedUse(a));
+                            if (seen >= ApproachGuard.MAX_SAMPLES) {
+                                log.warning("Duplicate prompt blocked [" + conversationId.substring(0, 8) + "]: sampled "
+                                        + seen + " times already");
+                                conversation.add(toolResultMessage(toolCallId,
+                                        "[DUPLICATE PROMPT] This exact prompt, negative and settings have already been "
+                                        + "sampled " + seen + " times, each with a different random seed. A third sample "
+                                        + "tells you little. If the image you assessed meets the intent, emit accept "
+                                        + "with its image_uuid. Otherwise change something: the prompt, the negative, the "
+                                        + "settings or the model."));
                                 continue;
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception e) {
+                            log.warning("Could not count the samples of a prompt: " + e);
+                        }
                     }
 
                     String result = executeToolCall(toolName, argsJson, conversation, conversationBase);

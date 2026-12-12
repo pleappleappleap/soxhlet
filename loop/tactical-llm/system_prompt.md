@@ -553,6 +553,12 @@ attempt, raise it by about 0.1 more. The pipeline refuses a weight that rises mo
 between attempts and any weight above 1.5; strong weights also distort the picture and its
 style, so keep them modest and use few of them.
 
+A prompt's result depends on the random seed as well as on its words, so one image is one draw.
+Before you decide a change did or did not help, or when an image is near the mark, you may submit
+the SAME prompt once more: it gets a new seed. The pipeline allows each exact prompt, negative and
+settings to be sampled twice at most; a third is refused. Do not blame the prompt for something
+that may only be the draw, and do not credit a change for a lucky image.
+
 Prompts shrink as well as grow. Each retry, look at every term in the prompt and the negative
 and remove the ones that are not helping or that you added on a hunch; the pipeline tells you
 what you added and removed compared with your last attempt. A prompt that only ever gains tags

@@ -99,4 +99,13 @@ class ApproachGuardTest {
         assertThat(ApproachGuard.untried(attempts)).anyMatch(d -> d.startsWith("negative"))
                 .noneMatch(d -> d.startsWith("emphasis"));
     }
+
+    @Test
+    void identicalAttemptsAreCountedAsSamplesOfTheSamePrompt() {
+        List<Use> attempts = List.of(use("a boat"), use("a boat, calm"), use("a boat, calm"));
+        assertThat(ApproachGuard.samples(attempts, use("a boat, calm"))).isEqualTo(2);
+        assertThat(ApproachGuard.samples(attempts, use("a boat"))).isEqualTo(1);
+        assertThat(ApproachGuard.samples(attempts, use("a boat, calm, x"))).isZero();
+        assertThat(ApproachGuard.MAX_SAMPLES).isEqualTo(2);
+    }
 }
