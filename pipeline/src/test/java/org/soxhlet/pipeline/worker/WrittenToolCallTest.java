@@ -22,6 +22,15 @@ class WrittenToolCallTest {
     }
 
     @Test
+    void aCallWrittenLikeAFunctionIsRecognised() {
+        assertThat(WrittenToolCall.looksLike("record_assessment(image_uuid=\"x\", intent_adherence=3)", M)).isTrue();
+        assertThat(WrittenToolCall.looksLike("  wait_for_result (image_uuid=\"x\")", M)).isTrue();
+        // a sentence that merely names a tool is ordinary text
+        assertThat(WrittenToolCall.looksLike("I will call record_assessment next.", M)).isFalse();
+        assertThat(WrittenToolCall.looksLike("accept this image? It is good.", M)).isFalse();
+    }
+
+    @Test
     void aDecisionObjectAndOrdinaryTextAreNot() {
         assertThat(WrittenToolCall.looksLike("{\"decision\":\"await_input\",\"message\":\"hi?\"}", M)).isFalse();
         assertThat(WrittenToolCall.looksLike("I will call the tool now", M)).isFalse();

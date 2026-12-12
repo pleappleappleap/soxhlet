@@ -15,6 +15,12 @@ final class WrittenToolCall {
             + "out. Do not write tool calls as text or JSON, ever. Make the call through the tool-calling interface "
             + "itself: call the tool.";
 
+    /** The agent's tool names, followed by an opening bracket, at the start of a reply. */
+    private static final java.util.regex.Pattern FUNCTION_STYLE = java.util.regex.Pattern.compile(
+            "^(?:get_available_models|get_workflow|install_model|wait_for_download|search_web|get_system_prompt|"
+            + "update_system_prompt|validate_workflow|check_system_status|submit_generation|wait_for_result|"
+            + "accept|give_up|await_input|escalate|record_assessment)\\s*\\(");
+
     private WrittenToolCall() {}
 
     static boolean looksLike(String content, ObjectMapper mapper) {
@@ -25,6 +31,8 @@ final class WrittenToolCall {
             if (nl < 0 || end <= nl) return false;
             s = s.substring(nl + 1, end).strip();
         }
+        // A call written like a function: record_assessment(image_uuid="...", ...)
+        if (FUNCTION_STYLE.matcher(s).find()) return true;
         if (!s.startsWith("{") || !s.endsWith("}")) return false;
         try {
             JsonNode n = mapper.readTree(s);
