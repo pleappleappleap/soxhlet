@@ -1,6 +1,6 @@
 """Model download script for the AI image generation pipeline.
 
-Downloads VLM scorer, tactical LLM, artifact detector, and any LoRAs
+Downloads tactical LLM, artifact detector, and any LoRAs
 listed in config.yaml using the ``hf`` CLI (huggingface-cli).
 
 No HuggingFace token is required for public repos.  For gated repos,
@@ -155,35 +155,6 @@ def _download_artifact_detector() -> None:
     _resolve_source(source, local_dir, "")
 
 
-def _download_vlm() -> None:
-    vlm_cfg = _cfg.models.get("vlm", {})
-    local_dir = vlm_cfg.get("dir", "")
-    Path(local_dir).mkdir(parents=True, exist_ok=True)
-
-    if _IS_MACOS:
-        mlx_name = vlm_cfg.get("mlx_model_name", "")
-        mlx_source = vlm_cfg.get("mlx_source", "")
-        if not mlx_name or not mlx_source:
-            print("==> VLM scorer (macOS/mlx): mlx_model_name/mlx_source not configured — skipping.")
-            print("    Set vlm.mlx_model_name and vlm.mlx_source in config.yaml.")
-            return
-        print(f"==> VLM scorer (macOS/mlx): {mlx_name}")
-        _resolve_source(mlx_source, str(Path(local_dir) / mlx_name), mlx_name)
-    else:
-        filename = vlm_cfg.get("filename", "")
-        source = vlm_cfg.get("source", "")
-        mmproj_filename = vlm_cfg.get("mmproj_filename", "")
-        mmproj_source = vlm_cfg.get("mmproj_source", "")
-        if not filename or not source:
-            print("==> VLM scorer (Linux/llama.cpp): filename/source not configured — skipping.")
-            return
-        print(f"==> VLM scorer (Linux/llama.cpp): {filename}")
-        _resolve_source(source, local_dir, filename)
-        if mmproj_filename and mmproj_source:
-            print(f"==> VLM mmproj: {mmproj_filename}")
-            _resolve_source(mmproj_source, local_dir, mmproj_filename)
-
-
 def _linux_dest(local_dir: str, name: str, linux_cfg: dict) -> str:
     """vLLM serves a model directory, so its snapshot goes in <dir>/<name>.
     llama.cpp serves a single GGUF file, which goes directly in <dir>."""
@@ -279,7 +250,6 @@ def main() -> None:
     print()
 
     _download_artifact_detector()
-    _download_vlm()
     _download_tactical()
     _download_strategic()
     _download_checkpoints()

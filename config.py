@@ -71,9 +71,6 @@ def _resolve_auto_paths(data: dict) -> dict:
     scorers = paths.get("scorers", str(Path(r) / "loop" / "scorers"))
 
     models = data.get("models", {})
-    vlm = models.get("vlm", {})
-    if vlm.get("dir") == "auto":
-        vlm["dir"] = str(Path(scorers) / "models" / "vlm")
     artifact = models.get("artifact_detector", {})
     if artifact.get("dir") == "auto":
         artifact["dir"] = str(Path(scorers) / "models" / "artifact-detector")

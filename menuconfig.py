@@ -104,11 +104,6 @@ def _build_defaults() -> dict:
             "scorers": scorers,
         },
         "models": {
-            "vlm": {
-                "dir": f"{scorers}/models/vlm",
-                "mlx_model_name": "Qwen3-VL-8B-Instruct-abliterated-v2",
-                "context_length": 4096,
-            },
             "artifact_detector": {
                 "dir": f"{scorers}/models/artifact-detector",
             },
@@ -148,7 +143,6 @@ def _build_defaults() -> dict:
             "decisions": {
                 "max_retries":         3,
                 "max_inpaints":        2,
-                "accept_vlm_mean_min": 7.0,
                 "accept_clip_min":     0.30,
             },
         },
@@ -156,7 +150,6 @@ def _build_defaults() -> dict:
             "comfyui":         {"backend": gpu_backend},
             "clip_scorer":     {"backend": gpu_backend},
             "artifact_scorer": {"backend": gpu_backend},
-            "vlm_scorer":      {"backend": gpu_backend},
             "tactical_llm":    {"backend": "auto"},
             "strategic_llm":   {"backend": "auto"},
         },
@@ -194,19 +187,6 @@ MENU_SCHEMA = [
         "key": "models",
         "help": "Model file locations and inference parameters",
         "children": [
-            {
-                "label": "VLM (Qwen3-VL-8B)",
-                "key": "vlm",
-                "help": "Visual language model for holistic image evaluation",
-                "children": [
-                    {"label": "Model directory",       "key": "dir",            "type": "string",
-                     "help": "Directory containing the VLM model files"},
-                    {"label": "MLX model name (macOS)", "key": "mlx_model_name", "type": "string",
-                     "help": "Subdirectory name within dir/ for mlx-vlm (macOS only)"},
-                    {"label": "Context length",        "key": "context_length", "type": "int",
-                     "help": "Maximum context window in tokens (default 4096)"},
-                ],
-            },
             {
                 "label": "Artifact detector",
                 "key": "artifact_detector",
@@ -288,8 +268,6 @@ MENU_SCHEMA = [
                      "help": "Maximum retry generations per session"},
                     {"label": "Max inpaints",       "key": "max_inpaints",       "type": "int",
                      "help": "Maximum inpaint passes per session"},
-                    {"label": "VLM mean minimum",   "key": "accept_vlm_mean_min","type": "float",
-                     "help": "Minimum mean VLM score (0–10) to accept a candidate image"},
                     {"label": "CLIP minimum",       "key": "accept_clip_min",    "type": "float",
                      "help": "Minimum CLIP score (0–1) to accept a candidate image"},
                 ],
@@ -346,22 +324,6 @@ MENU_SCHEMA = [
                         "choices": ["auto", "mps", "cuda", "rocm", "cpu"],
                         "help": "GPU backend: auto detects at startup",
                     },
-                ],
-            },
-            {
-                "label": "VLM scorer",
-                "key": "vlm_scorer",
-                "help": "Runtime compute options for the VLM scorer",
-                "children": [
-                    {
-                        "label": "Backend",
-                        "key": "backend",
-                        "type": "choice",
-                        "choices": ["auto", "mps", "cuda", "rocm", "cpu"],
-                        "help": "GPU backend: auto detects at startup",
-                    },
-                    {"label": "GPU layers", "key": "n_gpu_layers", "type": "int",
-                     "help": "-1 = all layers on GPU; 0 = CPU only"},
                 ],
             },
         ],

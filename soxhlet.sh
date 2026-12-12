@@ -61,7 +61,7 @@ _detect_mode() {
 
 _is_component() {
     case "$1" in
-        comfyui|tactical_llm|clip_scorer|vlm_scorer|pipeline|strategic_llm) return 0 ;;
+        comfyui|tactical_llm|clip_scorer|pipeline|strategic_llm) return 0 ;;
         *) return 1 ;;
     esac
 }

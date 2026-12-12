@@ -18,7 +18,6 @@ docs:
 	PYTHONPATH=. venv/bin/pdoc \
 		clip_scorer \
 		artifact_scorer \
-		vlm_scorer \
 		-o docs/
 
 clean:

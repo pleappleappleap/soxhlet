@@ -9,20 +9,6 @@ paths:
   scorers: auto       # auto: {root}/loop/scorers
 
 models:
-  vlm:
-    dir: auto                                      # auto: {scorers}/models/vlm
-    # ── macOS: mlx-vlm (MLX native) ──────────────────────────────────────────
-    # mlx_model_name is the subdirectory within dir/ that mlx_vlm.load() receives.
-    # mlx-vlm loads HuggingFace safetensors format directly — no MLX conversion needed.
-    mlx_model_name: Qwen3-VL-8B-Instruct-abliterated-v2
-    mlx_source: hf:prithivMLmods/Qwen3-VL-8B-Instruct-abliterated-v2
-    # ── Linux / Windows: llama.cpp (GGUF) ────────────────────────────────────
-    filename: Qwen3-VL-8B-Instruct-abliterated-v2.Q8_0.gguf
-    source: hf:prithivMLmods/Qwen3-VL-8B-Instruct-abliterated-v2-GGUF/Qwen3-VL-8B-Instruct-abliterated-v2.Q8_0.gguf
-    mmproj_filename: Qwen3-VL-8B-Instruct-abliterated-v2.mmproj-Q8_0.gguf
-    mmproj_source: hf:prithivMLmods/Qwen3-VL-8B-Instruct-abliterated-v2-GGUF/Qwen3-VL-8B-Instruct-abliterated-v2.mmproj-Q8_0.gguf
-    context_length: 4096
-    n_gpu_layers: -1                               # -1 = all layers on GPU
   clip:
     name: ViT-L-14
     pretrained: openai
@@ -100,8 +86,6 @@ compute:
                           # useful when multiple GPUs are present (e.g. eGPU via Thunderbolt)
                           # omit or leave blank to use the default device
   clip_scorer:
-    backend: auto
-  vlm_scorer:
     backend: auto
   # tactical_llm and strategic_llm backend is platform-determined:
   #   macOS:          mlx_lm.server (MLX native; MoE expert arrays demand-paged by MLX)

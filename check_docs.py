@@ -49,7 +49,6 @@ def check_ports() -> None:
         "pipeline (12000)":          (r"localhost:12000|port 12000",  [messages, arch]),
         "tactical LLM (12001)":      (r"localhost:12001|port 12001", [arch]),
         "clip scorer (12002)":       (r"localhost:12002",   [messages, arch]),
-        "vlm scorer (12004)":        (r"localhost:12004",   [messages, arch]),
         "strategic LLM (12005)":     (r"localhost:12005",   [arch]),
         "ComfyUI (12006)":           (r"12006",              [arch]),
         "Artemis console (12009)":   (r"localhost:12009",   [messages, arch]),

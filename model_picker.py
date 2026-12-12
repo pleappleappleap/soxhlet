@@ -41,16 +41,6 @@ CATEGORIES: list[dict[str, Any]] = [
         "browse_url":     "https://huggingface.co/models?pipeline_tag=text-to-image&sort=downloads",
     },
     {
-        "name":           "VLM Scorer",
-        "description":    "Vision-language model for holistic image evaluation",
-        "default_search": "VL instruct",
-        "search_kwargs":  {"library": "gguf"},
-        "extensions":     [".gguf"],
-        "drop_path":      "loop/scorers/models/vlm/",
-        "config_key":     "models.vlm.filename",
-        "browse_url":     "https://huggingface.co/models?library=gguf&sort=downloads&search=VL+instruct",
-    },
-    {
         "name":           "Tactical LLM",
         "description":    "Language model for prompt revision and routing decisions",
         "default_search": "instruct",

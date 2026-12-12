@@ -36,9 +36,6 @@ _CLIP_PORT=$(yq '.sidecars.clip_scorer.port // 12002' "$CFG" 2>/dev/null)
 : "${_CLIP_PORT:=12002}"
 
 
-_VLM_PORT=$(yq '.sidecars.vlm_scorer.port // 12004' "$CFG" 2>/dev/null)
-: "${_VLM_PORT:=12004}"
-
 # Additional values used only as Spring Boot env overrides
 _ARTEMIS_URL=$(yq '.broker.url // "tcp://localhost:12008"' "$CFG" 2>/dev/null)
 : "${_ARTEMIS_URL:=tcp://localhost:12008}"
@@ -92,7 +89,6 @@ export STRATEGIC_LLM_URL="$_STRATEGIC_URL"
 export STRATEGIC_LLM_MODEL="$_STRATEGIC_MODEL"
 export SIDECARS_CLIP_SCORER_URL="http://localhost:${_CLIP_PORT}"
 export SIDECARS_ARTIFACT_SCORER_URL="http://localhost:${_ARTIFACT_PORT}"
-export SIDECARS_VLM_SCORER_URL="http://localhost:${_VLM_PORT}"
 export SCORING_CLIP_THRESHOLD="$_CLIP_THRESHOLD"
 export SCORING_ARTIFACT_THRESHOLD="$_ARTIFACT_THRESHOLD"
 
@@ -167,18 +163,15 @@ _start() {
     "$LOOP_DIR/comfyui.sh" start
     "$LOOP_DIR/tactical_llm.sh" start
     "$LOOP_DIR/clip_scorer.sh" start
-    "$LOOP_DIR/vlm_scorer.sh" start
 
     component_wait_healthy "${_COMFYUI_URL}/system_stats"             "ComfyUI"         180      & _w1=$!
     component_wait_healthy "${_LLM_BASE}/v1/models"                   "tactical_llm"    300      & _w2=$!
     component_wait_healthy "http://localhost:${_CLIP_PORT}/health"     "clip-scorer"      60      & _w3=$!
-    component_wait_healthy "http://localhost:${_VLM_PORT}/health"      "vlm-scorer"      120      & _w5=$!
 
     _start_ok=0
     wait $_w1 || _start_ok=1
     wait $_w2 || _start_ok=1
     wait $_w3 || _start_ok=1
-    wait $_w5 || _start_ok=1
     [ "$_start_ok" -eq 1 ] && exit 1
 
     echo ""
@@ -203,7 +196,6 @@ _stop() {
 
     echo "==> Stopping Python ML sidecars..."
     "$LOOP_DIR/clip_scorer.sh" stop
-    "$LOOP_DIR/vlm_scorer.sh" stop
 
     echo "==> Stopping ComfyUI and tactical LLM..."
     "$LOOP_DIR/comfyui.sh" stop
@@ -228,7 +220,6 @@ _status_rows() {
     "$LOOP_DIR/comfyui.sh" status         | _fmt_row
     "$LOOP_DIR/tactical_llm.sh" status    | _fmt_row
     "$LOOP_DIR/clip_scorer.sh" status     | _fmt_row
-    "$LOOP_DIR/vlm_scorer.sh" status      | _fmt_row
     "$LOOP_DIR/pipeline.sh" status        | _fmt_row
 }
 
@@ -250,7 +241,6 @@ _health_rows() {
     component_health_row comfyui      "${_COMFYUI_URL}/system_stats"            || ok=1
     component_health_row tactical_llm "${_LLM_BASE}/v1/models"                  || ok=1
     component_health_row clip_scorer  "http://localhost:${_CLIP_PORT}/health"   || ok=1
-    component_health_row vlm_scorer   "http://localhost:${_VLM_PORT}/health"    || ok=1
     component_health_row pipeline     "$_PIPELINE_HEALTH" '"UP"'                || ok=1
     return $ok
 }
@@ -280,8 +270,6 @@ _unit_start() {
                       component_wait_healthy "${_LLM_BASE}/v1/models" "tactical_llm" 300 ;;
         clip_scorer)  "$LOOP_DIR/clip_scorer.sh" start
                       component_wait_healthy "http://localhost:${_CLIP_PORT}/health" "clip-scorer" 60 ;;
-        vlm_scorer)   "$LOOP_DIR/vlm_scorer.sh" start
-                      component_wait_healthy "http://localhost:${_VLM_PORT}/health" "vlm-scorer" 120 ;;
         pipeline)     "$LOOP_DIR/pipeline.sh" start
                       component_wait_healthy "$_PIPELINE_HEALTH" "pipeline" 120 '"UP"' ;;
     esac
@@ -290,7 +278,7 @@ _unit_start() {
 _unit() {
     local action="$1" name="$2"
     case "$name" in
-        comfyui|tactical_llm|clip_scorer|vlm_scorer|pipeline) ;;
+        comfyui|tactical_llm|clip_scorer|pipeline) ;;
         *) echo "ERROR: unknown loop component '$name'" >&2; exit 1 ;;
     esac
     case "$action" in
