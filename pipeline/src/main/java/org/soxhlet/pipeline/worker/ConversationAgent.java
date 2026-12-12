@@ -630,6 +630,16 @@ public class ConversationAgent implements Runnable {
             if (!raw.isEmpty()) {
                 // Model produced plain text instead of a tool call or JSON decision.
                 // Inject a nudge and force tool_choice:required on the next call.
+                // A reply that ends with a question is a question to the user: stop and wait for the answer.
+                // (Nudging it into a tool call threw the question away and went on without it.)
+                if (!lastChance && PlainReply.asksTheUser(raw)) {
+                    log.info("Plain-text reply asks the user a question [" + conversationId.substring(0, 8)
+                            + "] - treating it as await_input");
+                    return mgr.mapper.createObjectNode()
+                            .put("decision",   "await_input")
+                            .put("message",    raw)
+                            .put("confidence", 0.5);
+                }
                 if (!lastChance) {
                     log.warning("LLM narrated instead of acting (" + raw.substring(0, Math.min(60, raw.length())) + "...) - forcing tool call");
                     announce(raw);   // what the agent said is not thrown away
