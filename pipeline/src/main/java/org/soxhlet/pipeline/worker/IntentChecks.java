@@ -29,7 +29,8 @@ public class IntentChecks {
             Below are the messages a user wrote while asking for an image, oldest first. Work out what the finished
             image must show, as short phrases in the user's own words:
 
-            - "setting": where it is (for example the place or the background)
+            - "setting": the place or background, named as a noun phrase with no "in front of" or "at" in
+              front of it (for example "a starfield", "a tropical beach at sunset")
             - "subject": who or what the image is of
             - "clothing": what the subject wears
 
