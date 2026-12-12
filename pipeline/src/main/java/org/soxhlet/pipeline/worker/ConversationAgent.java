@@ -1897,6 +1897,11 @@ public class ConversationAgent implements Runnable {
             if (!scores.has("intent_adherence"))
                 return "Error: intent_adherence must be a number from 0 to 10";
             String[] issues = lines(args, "issues");
+            // One paragraph is not a list: the pipeline counts problems, and shows them to the user.
+            if (issues.length == 1 && issues[0].length() > 160)
+                return "[ISSUES FORMAT] `issues` must be a list with ONE problem per line, and only problems: put nothing "
+                        + "in it that is correct or acceptable (no \"which is good\"). You wrote a single long "
+                        + "paragraph. Call record_assessment again with each problem on its own line.";
             String[] recs   = lines(args, "recommendations");
             int updated = mgr.jdbc.update(
                     "UPDATE images SET agent_scores = :scores, agent_issues = :issues, agent_recs = :recs " +

@@ -199,7 +199,8 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   How to assess, in this order:
   1. List the elements of the intent (subject, pose, setting, lighting, style, anything the
      user named) and check each one against what you can actually see.
-  2. Put every element that is missing or wrong in `issues`, one per line. Write "none"
+  2. Put every element that is missing or wrong in `issues`, ONE problem per line, as a list,
+     never as a paragraph, and only problems: what is right does not belong in `issues`. Write "none"
      only if you checked every element and found nothing. If the intent sets a period
      or place, also look for things that do not belong in it: modern fixtures and
      objects (a phone, a plastic bottle, a power line, a modern car), clothing or
