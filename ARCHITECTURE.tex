@@ -306,11 +306,6 @@ The SD~1.5 checkpoint is configured under \texttt{models.sd15} in
 name is not configured, the pipeline falls back to the first checkpoint that
 ComfyUI reports as installed.
 
-\subsubsection{VLM scorer}
-
-Model selection is configured in \texttt{config.yaml} under \texttt{models.vlm}.
-\texttt{make models} downloads the configured model automatically.
-
 \subsubsection{Tactical LLM}
 
 Sparse MoE (35B total, $\sim$3B active), on port 12001 (OpenAI-compatible
@@ -419,7 +414,6 @@ tactical:
     server_url: http://localhost:12001/v1
     model_name: default
   decisions:
-    accept_vlm_mean_min: 7.0   # reported to the agent as accept thresholds
     accept_clip_min: 0.20
 
 strategic:
@@ -453,12 +447,11 @@ against the pipeline sources.
 Message broker    & ActiveMQ Artemis (AMQP~1.0)             & Native AMQP~1.0; K3s deployment \\
 Operational state & PostgreSQL + pgvector (K3s)             & Relational + vector queries; Flyway migrations \\
 Image generation  & ComfyUI (any checkpoint)                & Workflow-based; SD~1.5/SDXL/Flux; LoRA injection \\
-Holistic scoring  & VLM scorer: mlx-vlm (macOS) / llama.cpp (Linux) & Fast local VLM; thinking always suppressed \\
-Tactical LLM      & mlx\_lm.server (macOS) / llama.cpp or vLLM (Linux)  & Sparse MoE; drives the conversation agent; thinking off by default \\
+Tactical LLM      & mlx\_vlm.server (macOS) / llama.cpp or vLLM (Linux)  & Sparse multimodal MoE; drives the conversation agent, which looks at each image itself; thinking off by default \\
 Strategic LLM     & mlx\_lm.server (macOS) / llama.cpp or vLLM (Linux)  & Larger MoE; runs only while Loop is stopped \\
 Web search        & SearXNG (K3s)                           & Self-hosted; backs the agent's \texttt{search\_web} tool \\
 Pipeline / UI     & Spring Boot + JMS + WebSocket           & All pipeline logic; REST + WebSocket UI \\
-Scorer sidecars   & Python (FastAPI + uvicorn)              & CLIP and VLM HTTP services; no broker dependency \\
+Scorer sidecars   & Python (FastAPI + uvicorn)              & CLIP HTTP service; no broker dependency \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -477,19 +470,20 @@ the following internal components:
         \texttt{loop.retry}, and \texttt{loop.inpaint}. Patches the workflow
         (checkpoint, LoRAs, parameters, randomised seed, and any graph
         operations), submits it to ComfyUI via HTTP, and waits for completion
-        over WebSocket. The output image is recorded as a \texttt{file://}
-        URI pointing into the ComfyUI output directory. On completion it
+        over WebSocket. The output image is recorded as ComfyUI's HTTP
+        \texttt{/view} URL; images are never referenced by a \texttt{file://}
+        URI and are fetched over HTTP everywhere. On completion it
         publishes to \texttt{loop.generated} and fires an \texttt{image\_ready}
         WebSocket event via \texttt{GalleryBroadcastService}.
   \item[\texttt{Scorer}] Listens on \texttt{loop.generated}, stages the
         message in \texttt{pending\_scorings}, and processes staged rows from
-        a 2-second polling loop. Calls the CLIP and VLM scorer sidecars
-        sequentially via HTTP, computes the north-star similarity, and applies
+        a 2-second polling loop. Calls the CLIP scorer sidecar
+        via HTTP, computes the north-star similarity, and applies
         a single threshold gate in Java (CLIP score). Records results in
         PostgreSQL. Publishes passing candidates to \texttt{loop.verdicts}
-        with the CLIP score, VLM dimension scores, issues, and
-        recommendations; rejected images are written to PostgreSQL but not
-        published.
+        with the CLIP score and north-star similarity, then
+        starts the independent critic asynchronously; rejected images are
+        written to PostgreSQL but not published.
   \item[\texttt{ConversationAgentManager}] Owns one persistent
         \texttt{ConversationAgent} per conversation, created lazily on the
         first event and run on a virtual thread. Routes user chat messages to
@@ -506,18 +500,32 @@ the following internal components:
         available workflows, and the accept thresholds from
         \texttt{config.yaml}) and calls tools to act. Tools are described in
         Section~\ref{sec:agent}.
+  \item[\texttt{Critic}] An independent reviewer on the same tactical model,
+        with thinking off and a fresh context. It sees only the image and the
+        user's intent, never the agent's reasoning, and returns defects labelled
+        major or minor, plus whether each defect from the previous attempt is
+        fixed or still present. The result is stored in \texttt{images.critic}
+        (or \texttt{critic\_error} when the review failed, so a missing
+        review is never silent). It runs asynchronously;
+        \texttt{wait\_for\_result} waits for it for up to 180 seconds.
+  \item[\texttt{RetryGuard}] Decides in code whether a retry is making
+        progress. Progress is the critic's verdict when major defects existed,
+        otherwise the agent's own issue ledger, plus a CLIP image-similarity
+        check ($\ge 0.95$ means the same picture). Two attempts without
+        progress stop the retries; ten attempts is a hard ceiling.
   \item[\texttt{GalleryBroadcastService}] In-process WebSocket broadcast of
         \texttt{image\_ready} and \texttt{decision} events. No broker
         involvement.
   \item[\texttt{ChatBroadcastService}] In-process WebSocket delivery of chat
         output (\texttt{chunk}, \texttt{done}, \texttt{progress},
-        \texttt{error}, \texttt{conv\_renamed}) to browsers subscribed to a
+        \texttt{agent\_message}, \texttt{error}, \texttt{conv\_renamed}) to browsers subscribed to a
         conversation.
 \end{description}
 
-The two scorer sidecars (\texttt{clip\_scorer.py}, \texttt{vlm\_scorer.py})
-are stateless HTTP services. They hold their model weights in memory but have
-no connection to the message broker. The earlier AI-artifact detector has been
+The CLIP scorer sidecar (\texttt{clip\_scorer.py}) is a stateless HTTP
+service. It holds its model weights in memory but has no connection to the
+message broker. There is no separate vision-language scorer: the tactical
+model is multimodal and the agent looks at the image itself. The earlier AI-artifact detector has been
 removed from the pipeline.
 
 \subsection{The Conversation Agent}
@@ -531,8 +539,8 @@ emits a final JSON decision object.
   \item[Tools] \texttt{get\_available\_models},
         \texttt{get\_workflow}, \texttt{validate\_workflow},
         \texttt{submit\_generation}, \texttt{wait\_for\_result},
-        \texttt{analyze\_image} (free-form question to the VLM sidecar's
-        \texttt{/analyze} endpoint), \texttt{search\_web} (SearXNG),
+        \texttt{record\_assessment} (the agent's own scores, issues,
+        recommendations and resolved defects), \texttt{search\_web} (SearXNG),
         \texttt{install\_model} and \texttt{wait\_for\_download},
         \texttt{check\_system\_status}, \texttt{get\_system\_prompt}, and
         \texttt{update\_system\_prompt}.
@@ -543,9 +551,22 @@ emits a final JSON decision object.
         appears, or reports a failure if the job has vanished from all
         pipeline staging tables. Rejected and candidate images are both
         returned, with the verdict and rejection reason. A retry is
-        another \texttt{submit\_generation} call with a revised prompt;
-        the agent is not permitted to resubmit an identical prompt within a
-        turn.
+        another \texttt{submit\_generation} call with a revised prompt and a
+        required \texttt{why}; the agent may also pass a \texttt{negative}
+        argument, whose terms are merged (deduplicated, appended) into the
+        workflow's base negative prompt and recorded in
+        \texttt{images.negative\_prompt}. The agent is not permitted to
+        resubmit an identical prompt within a turn. Before each submission it
+        posts a timestamped progress note (an \texttt{agent\_message},
+        stored in the chat history) stating the model, settings and why.
+  \item[Seeing the image] \texttt{wait\_for\_result} returns the CLIP score,
+        north-star similarity and verdict, then adds the image as a follow-up
+        user message (a base64 data URI, since tool results cannot carry
+        images). The image is stripped from the context once the decision is
+        made and never stored in \texttt{chat\_messages}. The agent must call
+        \texttt{record\_assessment} before it decides; the critic's review is
+        shown to it alongside, and an accepted image is shown in the chat with
+        any remaining defects.
   \item[Final decisions] \texttt{accept} (marks the image
         \texttt{accepted}, clears the staging row, and fires a
         \texttt{decision} event), \texttt{give\_up}, \texttt{await\_input}
@@ -563,10 +584,7 @@ emits a final JSON decision object.
   \item[Housekeeping] After each turn the agent auto-titles the conversation
         (a \texttt{conv\_renamed} event) and, on a background virtual thread,
         updates the per-conversation memory stored in
-        \texttt{conversation\_memory}. The agent can also record a
-        conversation-specific VLM evaluation prompt in
-        \texttt{session\_vlm\_prompts}, which the \texttt{Scorer} passes to the
-        VLM sidecar for later images.
+        \texttt{conversation\_memory}.
 \end{description}
 
 \subsection{Component Diagram}
@@ -586,7 +604,6 @@ emits a final JSON decision object.
   % External services (right column)
   \node[component] (comfyui)   at (10.6,6.0) {ComfyUI};
   \node[component] (clip)      at (10.6,4.6) {clip\_scorer};
-  \node[component] (vlm)       at (10.6,3.4) {vlm\_scorer};
   \node[component] (llmserver) at (10.6,2.0) {LLM server};
   \node[component] (searx)     at (10.6,0.6) {SearXNG};
 
@@ -610,9 +627,7 @@ emits a final JSON decision object.
   % HTTP flows
   \draw[arrow,dashed] (comfyworker.east) -- node[lbl,above] {HTTP/WS} (comfyui.west);
   \draw[arrow,dashed] (scorer.east) -- node[lbl,above,pos=0.75] {HTTP} (clip.west);
-  \draw[arrow,dashed] (scorer.east) -- node[lbl,above,pos=0.55,sloped] {HTTP} (vlm.north west);
   \draw[arrow,dashed] (agent.east) -- node[lbl,above,pos=0.6] {HTTP} (llmserver.west);
-  \draw[arrow,dashed] (agent.east) -- node[lbl,above,pos=0.5,sloped] {/analyze} (vlm.south west);
   \draw[arrow,dashed] (agent.east) -- node[lbl,below,pos=0.75,sloped] {HTTP} (searx.west);
 
   % PostgreSQL
@@ -698,13 +713,9 @@ implemented).
         event to the browser.
 
   \item \texttt{Scorer} receives from \texttt{loop.generated}, stages the
-        message, and calls the sidecars sequentially via HTTP:
-        \begin{itemize}
-          \item \texttt{POST http://localhost:12002/score} (CLIP scorer; returns
-                the CLIP score and image embedding)
-          \item \texttt{POST http://localhost:12004/score} (VLM scorer; uses the
-                conversation's custom evaluation prompt if one is recorded)
-        \end{itemize}
+        message, and calls the CLIP sidecar via HTTP
+        (\texttt{POST http://localhost:12002/score}; returns the CLIP score and
+        image embedding).
         It then queries PostgreSQL for the active north star embedding and
         computes a cosine similarity score via the pgvector extension
         (\texttt{north\_star\_similarity}).
@@ -714,21 +725,19 @@ implemented).
         \texttt{verdict = rejected} and \texttt{rejection\_reason =
         clip\_threshold} and the flow stops. Otherwise the image is written as
         a \texttt{candidate} and published to \texttt{loop.verdicts} with the
-        full scorer results. VLM scores are always forwarded, and the agent
-        decides what to do with them.
+        full scorer results. The independent critic then reviews the image.
 
   \item \texttt{ConversationAgentManager} receives the verdict and inserts it
         into \texttt{pending\_decisions}. Independently, the agent's
         \texttt{wait\_for\_result} call finds the scored \texttt{images} row
         and returns a \texttt{[SCORING RESULT]} block (verdict and rejection
-        reason, CLIP score, north-star similarity, VLM dimension scores,
-        issues, recommendations, and remaining retry/inpaint budget). The same
-        block is also saved to the chat history. A CLIP-rejected image is
+        reason, CLIP score, north-star similarity, the critic's review, and
+        remaining retry/inpaint budget), followed by the image itself. The
+        text block is also saved to the chat history. A CLIP-rejected image is
         reported in the same way, so the agent can adjust the prompt.
 
-  \item The agent may call \texttt{analyze\_image} to put targeted questions
-        to the VLM sidecar (\texttt{POST http://localhost:12004/analyze}),
-        then decides:
+  \item The agent looks at the image, records its assessment with
+        \texttt{record\_assessment}, and decides:
     \begin{description}
       \item[\texttt{accept}] Marks the image \texttt{accepted}, deletes its
             \texttt{pending\_decisions} row, and fires a \texttt{decision}
@@ -896,8 +905,10 @@ removed the fixed dimension altogether).
         \texttt{verdict} (candidate $|$ rejected),
         \texttt{rejection\_reason} (clip\_threshold),
         \texttt{decision} (accepted $|$ give\_up),
-        \texttt{clip\_score}, \texttt{vlm\_scores JSONB},
-        \texttt{vlm\_issues TEXT[]}, \texttt{vlm\_recs TEXT[]},
+        \texttt{clip\_score}, \texttt{agent\_scores JSONB},
+        \texttt{agent\_issues}, \texttt{agent\_recs},
+        \texttt{agent\_resolved TEXT[]}, \texttt{critic JSONB},
+        \texttt{critic\_error}, \texttt{negative\_prompt},
         \texttt{embedding text}, \texttt{north\_star\_similarity float}.
         The legacy \texttt{artifact\_score} column remains in the schema but
         is no longer populated.
@@ -910,9 +921,6 @@ removed the fixed dimension altogether).
         short LLM-maintained summary (names, descriptions, style preferences,
         confirmed decisions) that is prepended to the agent's context. Updated
         in the background after each turn.
-  \item[\texttt{session\_vlm\_prompts}] Per-conversation VLM evaluation prompts
-        recorded by the agent; the most recent is sent to the VLM sidecar by
-        the \texttt{Scorer}.
   \item[\texttt{user\_feedback}] Thumbs up/down ratings with optional comment,
         scoped per image and workflow.
 \end{description}
@@ -1085,7 +1093,7 @@ Loop mode starts components in dependency order:
 
 \begin{enumerate}
   \item Middleware (Artemis on 12008, PostgreSQL on 12007, SearXNG on 12010).
-  \item ComfyUI (port 12006), the tactical LLM server (port 12001), and the CLIP (12002) and VLM (12004) scorer sidecars
+  \item ComfyUI (port 12006), the tactical LLM server (port 12001), and the CLIP (12002) scorer sidecar
         are started, then the script waits for all of them to report healthy.
   \item The Spring Boot pipeline (port 12000).
 \end{enumerate}
@@ -1097,7 +1105,7 @@ and the pipeline, and serves its page at
 \texttt{soxhlet.sh} delegates to \texttt{loop/loop.sh} and
 \texttt{strategic-llm/strategic.sh}, which in turn use the per-component
 scripts under \texttt{loop/} (\texttt{comfyui.sh}, \texttt{tactical\_llm.sh},
-\texttt{clip\_scorer.sh}, \texttt{vlm\_scorer.sh}, \texttt{pipeline.sh}).
+\texttt{clip\_scorer.sh}, \texttt{pipeline.sh}).
 Operators should use \texttt{soxhlet.sh} rather than calling these directly.
 
 \paragraph{Escalation hand-off.}
@@ -1191,7 +1199,6 @@ share in particular needs measuring.
 \midrule
 ComfyUI + checkpoint     & Image generation                & $\sim$7--14\,GB     & $\sim$7--14\,GB VRAM \\
 clip\_scorer (Python)    & Prompt adherence, embedding     & $\sim$1.7\,GB       & $\sim$1.7\,GB VRAM \\
-vlm\_scorer (Python)     & Holistic image evaluation       & $\sim$6\,GB         & $\sim$9\,GB VRAM (Q8 GGUF) \\
 Tactical LLM, GPU part   & Attention, shared layers, cache & (included below)    & $\sim$3--6\,GB VRAM \\
 Tactical LLM, expert weights & Conversation agent          & $\sim$22\,GB (MLX 4-bit, total) & $\sim$18--20\,GB system RAM \\
 \midrule
@@ -1207,10 +1214,6 @@ OS / system overhead     &                                 & $\sim$2\,GB        
 Lowering \texttt{n\_cpu\_moe} moves experts onto the GPU, which raises the VRAM
 figure and speeds up inference. The LLM's cache comes on top of its weights, and
 grows with the context length.
-
-The tactical LLM and the VLM scorer do not run simultaneously in the hot path
-(VLM scoring completes before tactical inference begins), but both remain
-resident throughout the Loop session.
 
 \paragraph{Strategic mode.}
 The tactical LLM server is replaced by the strategic LLM server.
@@ -1248,8 +1251,6 @@ not footprint.
 \midrule
 \texttt{thresholds.clip} (\texttt{scoring.clip-threshold})
     & 0.15 & Reject in \texttt{Scorer} if CLIP score $< 0.15$ \\
-\texttt{tactical.decisions.accept\_vlm\_mean\_min}
-    & 7.0  & Minimum mean VLM score the agent requires to accept \\
 \texttt{tactical.decisions.accept\_clip\_min}
     & 0.20 & Minimum CLIP score the agent requires to accept \\
 \bottomrule
@@ -1261,9 +1262,9 @@ that catches a wrong subject (for example, fruit instead of a person), not
 character identity. The accept thresholds are not enforced in Java. They are
 read from \texttt{config.yaml} and written into the agent's context block on
 every call, so the agent applies them as policy when it decides whether to
-accept an image. VLM dimension scores are not thresholded in the
-\texttt{Scorer}; all CLIP-passing candidates are returned to the agent so it
-can diagnose specific failures and revise the prompt.
+accept an image. The agent's own scores are not thresholded in the \texttt{Scorer}; all
+CLIP-passing candidates are returned to the agent so it can diagnose specific
+failures and revise the prompt.
 
 All values are starting points. Calibration procedure:
 
@@ -1305,7 +1306,6 @@ Test files and their coverage:
 \textbf{File} & \textbf{Coverage} \\
 \midrule
 \texttt{test\_clip\_scorer.py}     & CLIP scoring, text embedding endpoint \\
-\texttt{test\_vlm\_scorer.py}      & VLM scoring, /analyze endpoint, malformed JSON \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1327,11 +1327,10 @@ make all    # venvs + ComfyUI + lint + typecheck + test + build
         \texttt{loop.generated}. Artemis anycast distributes work across
         consumers. (The per-conversation agents are in-process, so a
         conversation's chat must stay on one instance.)
-  \item[Remote scoring nodes] Deploy scorer sidecars on separate machines and
-        point the pipeline at them with \texttt{sidecars.clip-scorer.url} and
-        \texttt{sidecars.vlm-scorer.url} (environment variables
-        \texttt{SIDECARS\_CLIP\_SCORER\_URL} and
-        \texttt{SIDECARS\_VLM\_SCORER\_URL}). The pipeline calls them via HTTP;
+  \item[Remote scoring nodes] Deploy the CLIP scorer sidecar on a separate machine and
+        point the pipeline at it with \texttt{sidecars.clip-scorer.url}
+        (environment variable \texttt{SIDECARS\_CLIP\_SCORER\_URL}). The
+        pipeline calls it via HTTP;
         no broker reconfiguration needed.
   \item[Managed broker] Migrate to Amazon MQ for ActiveMQ (AMQP~1.0
         compatible). Update \texttt{broker.url} in \texttt{config.yaml}.
