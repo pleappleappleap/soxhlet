@@ -95,6 +95,21 @@ public class ConversationAgent implements Runnable {
         log.info("Agent stopped for conversation " + conversationId);
     }
 
+    /**
+     * The user messages waiting in the queue, taken out so they are not handled a second time as a new turn
+     * (they are already saved in the chat history). Any other event, and the stop signal, stays queued.
+     */
+    private List<String> takeQueuedUserMessages() {
+        List<AgentEvent> waiting = new ArrayList<>();
+        queue.drainTo(waiting);
+        List<String> texts = new ArrayList<>();
+        for (AgentEvent e : waiting) {
+            if (e instanceof AgentEvent.UserMessage um && !"__stop__".equals(um.text())) texts.add(um.text());
+            else queue.offer(e);
+        }
+        return texts;
+    }
+
     private void processEvent(AgentEvent event) {
         if (event instanceof AgentEvent.UserMessage um) {
             processUserMessage(um.text());
@@ -262,6 +277,19 @@ public class ConversationAgent implements Runnable {
 
         for (int i = 0; i < SAFETY_LIMIT; i++) {
             boolean lastChance = (i == SAFETY_LIMIT - 1);
+
+            // A message the user sent while this turn was running is read now, not when the turn ends:
+            // the whole retry loop is one turn and can run for many minutes.
+            for (String sent : takeQueuedUserMessages()) {
+                log.info("User message received during the turn [" + conversationId.substring(0, 8) + "]");
+                announce("I have your message and will act on it before my next step.");
+                conversation.add(mgr.mapper.createObjectNode().put("role", "user").put("content",
+                        "[USER MESSAGE, sent while you were working]\n" + sent
+                        + "\n\nRead it now. It comes before anything else you were doing: if it corrects or redirects "
+                        + "you, follow it before you generate again, and tell the user in your next message what you "
+                        + "did about it."));
+                forceToolUse = false;
+            }
 
             ObjectNode body = mgr.mapper.createObjectNode();
             body.put("model",       mgr.resolvedModelId);
