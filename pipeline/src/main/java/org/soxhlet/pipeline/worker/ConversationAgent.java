@@ -2622,7 +2622,10 @@ public class ConversationAgent implements Runnable {
                 if (raw.startsWith("json")) raw = raw.substring(4);
                 raw = raw.strip();
             }
-            return mgr.mapper.readTree(raw);
+            // Only an object can be a decision. A reply that merely starts with a quoted word ("Turbo" means...)
+            // reads as a JSON string, and the answer it began was discarded as "not a valid decision".
+            JsonNode node = mgr.mapper.readTree(raw);
+            return node != null && node.isObject() ? node : null;
         } catch (Exception e) { return null; }
     }
 
