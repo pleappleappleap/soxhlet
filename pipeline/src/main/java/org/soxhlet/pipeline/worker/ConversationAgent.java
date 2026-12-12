@@ -157,6 +157,17 @@ public class ConversationAgent implements Runnable {
 
             // Show the image the decision is about, so the user sees what the words describe.
             String shownImage = decision.path("image_uuid").asText("");
+            if (shownImage.isBlank() && message != null
+                    && ("accept".equals(action) || "give_up".equals(action) || "await_input".equals(action))) {
+                // A question about an image is meaningless without the image. If the agent did not say which,
+                // show the latest one of this request.
+                try {
+                    List<RetryGuard.Attempt> attempts = loadAttempts();
+                    if (!attempts.isEmpty()) shownImage = attempts.get(attempts.size() - 1).imageUuid();
+                } catch (Exception e) {
+                    log.warning("Could not pick an image to show with the decision: " + e.getMessage());
+                }
+            }
             if (message != null && !shownImage.isBlank()
                     && ("accept".equals(action) || "give_up".equals(action) || "await_input".equals(action))) {
                 try {

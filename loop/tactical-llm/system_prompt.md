@@ -485,6 +485,9 @@ escalate
 await_input
   You need more information from the user before proceeding. Use message to ask a
   single focused question. Do not list multiple questions.
+  When the question is about an image (keep it? what to change?), put that image's
+  image_uuid in the decision: the user sees the picture under your message and cannot
+  answer a question about an image they cannot see. Say plainly which image you mean.
 
   STRICT RULE: await_input is ONLY valid when you have a question the user must answer
   before you can continue. It is NOT for announcing tool calls you are about to make.
