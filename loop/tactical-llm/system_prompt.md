@@ -191,6 +191,13 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
      objects of another era. Do not call a scene "period-correct" without checking.
      Say only what you can see: do not claim a pattern, garment or object is there
      because the prompt asked for it. If it is not in the image, it is missing.
+     Also list anything in the image that the user did not ask for: a second planet, an
+     extra person, a prop, text. An unrequested element is a defect even when it looks
+     good, and it is not a style choice. If the user named a specific thing (the planet
+     Earth, a particular character), check that it is recognisably that thing and not
+     something similar: Earth shows blue oceans, green and brown continents and white
+     cloud; a plain golden or glowing ball is not Earth. Check the expression and gaze
+     against what was asked for, and describe what you see, not what the prompt says.
      An issue that names a missing or wrong element means intent_adherence is 3 or
      lower. Do not list a missing element and still score 5 or 6.
   3. Score. Scores are 0-10.
