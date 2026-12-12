@@ -1712,30 +1712,33 @@ public class ConversationAgent implements Runnable {
             if (filename.isEmpty()) return "Error: filename is required";
 
             long deadlineMs = System.currentTimeMillis() + 10 * 60 * 1000L;
-            int pollCount = 0;
+            int tick = 0;
             while (System.currentTimeMillis() < deadlineMs) {
-                try (var stream = Files.walk(mgr.comfyuiModelsDir, 3)) {
-                    Optional<Path> found = stream
-                            .filter(p -> p.getFileName().toString().equals(filename))
-                            .findFirst();
-                    if (found.isPresent() && found.get().toFile().length() > 10_000_000) {
-                        downloadExpectedSizes.remove(filename);
-                        downloadDestDirs.remove(filename);
-                        log.info("wait_for_download: " + filename + " ready");
-                        // The last poll may have caught the file part-way; show it as complete.
-                        String done = humanBytes(found.get().toFile().length());
-                        mgr.chatBroadcast.sendProgress(conversationId, String.format(
-                                "**%s** - %s / %s [%s] 100%%", filename, done, done, "#".repeat(20)));
-                        mgr.chatBroadcast.sendChunk(conversationId, "**" + filename + "** is ready.");
-                        return "Ready: " + filename + " found. Call get_available_models() and proceed.";
+                // The bar is redrawn four times a second (it only reads the size of the partial file); the
+                // directory scan that looks for the finished file is dearer, so it runs once a second.
+                if (tick % 4 == 0) {
+                    try (var stream = Files.walk(mgr.comfyuiModelsDir, 3)) {
+                        Optional<Path> found = stream
+                                .filter(p -> p.getFileName().toString().equals(filename))
+                                .findFirst();
+                        if (found.isPresent() && found.get().toFile().length() > 10_000_000) {
+                            downloadExpectedSizes.remove(filename);
+                            downloadDestDirs.remove(filename);
+                            log.info("wait_for_download: " + filename + " ready");
+                            // The last poll may have caught the file part-way; show it as complete.
+                            String done = humanBytes(found.get().toFile().length());
+                            mgr.chatBroadcast.sendProgress(conversationId, String.format(
+                                    "**%s** - %s / %s [%s] 100%%", filename, done, done, "#".repeat(20)));
+                            mgr.chatBroadcast.sendChunk(conversationId, "**" + filename + "** is ready.");
+                            return "Ready: " + filename + " found. Call get_available_models() and proceed.";
+                        }
+                    } catch (Exception e) {
+                        log.warning("wait_for_download scan: " + e.getMessage());
                     }
-                } catch (Exception e) {
-                    log.warning("wait_for_download scan: " + e.getMessage());
                 }
-                pollCount++;
-                mgr.chatBroadcast.sendProgress(conversationId,
-                        buildProgressText(filename, pollCount * 5L));
-                Thread.sleep(5_000);
+                tick++;
+                mgr.chatBroadcast.sendProgress(conversationId, buildProgressText(filename, tick / 4));
+                Thread.sleep(250);
             }
             return "Timeout: " + filename + " did not appear within 10 minutes.";
         } catch (InterruptedException e) {
@@ -1768,7 +1771,7 @@ public class ConversationAgent implements Runnable {
             double pct = Math.min(100.0, (double) downloaded / total * 100.0);
             int filled = (int) (pct / 5.0);
             String bar = "#".repeat(filled) + ".".repeat(20 - filled);
-            return String.format("**%s** - %s / %s [%s] %.0f%%",
+            return String.format("**%s** - %s / %s [%s] %.1f%%",
                     filename, humanBytes(downloaded), humanBytes(total), bar, pct);
         } else if (total > 0) {
             return String.format("**%s** - %s total, %ds elapsed",

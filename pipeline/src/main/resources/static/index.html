@@ -1073,13 +1073,13 @@ function updateDownloadProgress(text) {
     document.getElementById('chat-messages').appendChild(_progressEl);
     scrollChat();
   }
-  const pctMatch   = text.match(/(\d+)%/);
+  const pctMatch   = text.match(/(\d+(?:\.\d+)?)%/);
   const nameMatch  = text.match(/\*\*([^*]+)\*\*/);
   const sizeMatch  = text.match(/([\d.]+ \w+) \/ ([\d.]+ \w+)/);
   const totalMatch = text.match(/([\d.]+ \w+) total/);
   const elapsed    = text.match(/(\d+)s elapsed/);
   const name    = nameMatch ? nameMatch[1] : text.split(' ')[0];
-  const pct     = pctMatch  ? parseInt(pctMatch[1]) : null;
+  const pct     = pctMatch  ? parseFloat(pctMatch[1]) : null;
   const barHtml = pct !== null
     ? `<div class="dl-bar-track"><div class="dl-bar-fill" style="width:${pct}%"></div></div>`
     : `<div class="dl-bar-track"><div class="dl-bar-fill dl-bar-pulse"></div></div>`;
