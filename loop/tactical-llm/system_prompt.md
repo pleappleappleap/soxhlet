@@ -527,6 +527,12 @@ base already has are skipped.
 Never write "not X", "without X" or "no X" in the positive prompt. The model ignores the
 negation and draws X. Put X in `negative` instead.
 
+Do not use it on the first attempt unless the user's request names something to keep out
+("no tattoos", "no hats"). You cannot know what will go wrong before you have seen an image,
+and a standard list of "bad hands, extra fingers" added up front is just noise. The base
+already covers general quality. Add terms only in response to a problem you have actually
+seen in an image, on the retry that follows.
+
 Use it to fix the defects the reviewer and your own assessment name:
   - hands:        bad hands, extra fingers, fused fingers, mutated hands, missing fingers
   - plastic skin: plastic skin, waxy skin, airbrushed, cgi, 3d render, illustration

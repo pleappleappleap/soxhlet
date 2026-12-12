@@ -799,6 +799,26 @@ public class ConversationAgent implements Runnable {
         }
     }
 
+    /** The text of the workflow's own negative prompt node, or null if it has none or cannot be read. */
+    private String workflowBaseNegative(String workflowName) {
+        try {
+            if (workflowName == null || workflowName.isBlank()) {
+                List<String> available = listWorkflowNames();
+                if (available.isEmpty()) return null;
+                workflowName = available.get(0);
+            }
+            JsonNode wf = mgr.mapper.readTree(Files.readString(mgr.workflowsDir.resolve(workflowName)));
+            for (JsonNode node : wf)
+                if ("CLIPTextEncode".equals(node.path("class_type").asText(""))
+                        && node.path("_meta").path("title").asText("").toLowerCase().contains("negative")
+                        && node.path("inputs").path("text").isTextual())
+                    return node.path("inputs").path("text").asText();
+        } catch (Exception e) {
+            log.warning("Could not read the workflow's negative prompt: " + e.getMessage());
+        }
+        return null;
+    }
+
     private ObjectNode toolResultMessage(String toolCallId, String content) {
         ObjectNode m = mgr.mapper.createObjectNode();
         m.put("role", "tool");
@@ -896,7 +916,7 @@ public class ConversationAgent implements Runnable {
      * Says what the negative prompt change really is. Terms already in the previous image's
      * negative prompt are not new, so they are not reported as added.
      */
-    private String negativeNote(String requested) {
+    private String negativeNote(String requested, String workflowName) {
         if (requested.isEmpty()) return "";
         String previous = null;
         try {
@@ -908,6 +928,8 @@ public class ConversationAgent implements Runnable {
         } catch (Exception e) {
             log.warning("Could not read the previous negative prompt: " + e.getMessage());
         }
+        // With no earlier image, what is already in force is the workflow's own negative prompt.
+        if (previous == null) previous = workflowBaseNegative(workflowName);
         List<String> added = NegativePrompt.novel(previous, requested);
         if (added.isEmpty()) {
             return "\n\nNegative prompt unchanged: those terms are already in it.";
@@ -958,7 +980,7 @@ public class ConversationAgent implements Runnable {
                 + (why.isEmpty() ? "" : (problems.isEmpty() ? "" : "What I am changing: ") + why + "\n\n")
                 + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
                 + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt)
-                + negativeNote(negative);
+                + negativeNote(negative, workflow);
     }
 
     /** One-line description of a tool call for the user, or null when it needs none. */
