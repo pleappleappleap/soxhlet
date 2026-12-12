@@ -1910,6 +1910,13 @@ public class ConversationAgent implements Runnable {
     private static String[] lines(JsonNode args, String key) {
         JsonNode n = args.path(key);
         List<String> out = new ArrayList<>();
+        // This model sends a list as JSON text ("[\"a\", \"b\"]"): read it as the list it is.
+        if (n.isTextual() && n.asText().strip().startsWith("[")) {
+            try {
+                JsonNode parsed = new ObjectMapper().readTree(n.asText());
+                if (parsed.isArray()) n = parsed;
+            } catch (Exception ignored) { /* not JSON after all: treat it as plain text below */ }
+        }
         if (n.isArray()) {
             n.forEach(x -> out.add(x.asText()));
         } else {
