@@ -644,10 +644,12 @@ public class ConversationAgent implements Runnable {
                 Map.of(), List.of()));
 
         tools.add(buildTool("update_system_prompt",
-                "Rewrite your own system prompt. Write the COMPLETE new prompt. " +
-                "Call get_system_prompt afterward to verify.",
-                Map.of("content", "The complete new system prompt text"),
-                List.of("content")));
+                "Propose a change to your own system prompt. It needs the user's approval: with `content` (the " +
+                "COMPLETE new prompt) it changes nothing and shows the user a diff; after the user approves in " +
+                "their own message, call it again with confirm=true to apply exactly what they saw.",
+                Map.of("content", "The complete new system prompt text, to propose a change",
+                       "confirm", "true, to apply the proposal the user has approved (no content)"),
+                List.of()));
 
         tools.add(buildTool("validate_workflow",
                 "Validate graph_ops against a workflow before submitting. Checks that all " +
@@ -1206,7 +1208,7 @@ public class ConversationAgent implements Runnable {
             case "wait_for_download"  -> executeWaitForDownload(argsJson);
             case "search_web"         -> executeSearchWeb(argsJson);
             case "get_system_prompt"  -> readSystemPrompt();
-            case "update_system_prompt" -> executeUpdateSystemPrompt(argsJson, conversation);
+            case "update_system_prompt" -> executeUpdateSystemPrompt(argsJson, conversation, conversationBase);
             case "check_system_status"  -> executeCheckSystemStatus();
             case "validate_workflow"    -> executeValidateWorkflow(argsJson);
             case "submit_generation"    -> executeSubmitGeneration(argsJson);
@@ -1747,22 +1749,63 @@ public class ConversationAgent implements Runnable {
         }
     }
 
-    private String executeUpdateSystemPrompt(String argsJson, List<ObjectNode> conversation) {
+    /** The change to the agent's system prompt that is waiting for the user's approval, or null. */
+    private String pendingPromptUpdate;
+
+    /**
+     * Two steps. With `content` nothing is written: the pipeline keeps the text and shows the user a diff.
+     * With confirm=true the kept text is written, but only if the user's own latest message approves it.
+     */
+    private String executeUpdateSystemPrompt(String argsJson, List<ObjectNode> conversation, int conversationBase) {
         try {
             JsonNode args = mgr.mapper.readTree(argsJson);
             String content = args.path("content").asText("").strip();
-            if (content.isEmpty()) return "Error: content is required";
-            Files.writeString(mgr.systemPromptPath, content);
-            log.info("System prompt updated (" + content.length() + " chars)");
+            boolean confirm = args.path("confirm").asBoolean(false) || "true".equalsIgnoreCase(args.path("confirm").asText(""));
+            if (!content.isEmpty()) {
+                String current = readSystemPrompt();
+                pendingPromptUpdate = content;
+                String shown = "I would like to change my own system prompt. Nothing has been changed yet. This is the "
+                        + "change, line by line (- removed, + added):\n\n```diff\n"
+                        + PromptUpdateApproval.diff(current, content, 150) + "\n```\n\nReply \"approve\" to apply "
+                        + "exactly this, or tell me what to change.";
+                saveChatMessage(null, "assistant", shown);
+                mgr.chatBroadcast.sendAgentMessage(conversationId, shown);
+                return "[AWAITING APPROVAL] The proposal has been shown to the user and nothing was changed. Emit "
+                        + "await_input asking the user to approve. Apply it only after they approve in their own "
+                        + "message, by calling update_system_prompt with confirm=true.";
+            }
+            if (!confirm) return "Error: give `content` to propose a change, or confirm=true to apply an approved one";
+            if (pendingPromptUpdate == null)
+                return "Error: there is no proposed change to apply. Propose one first, with `content`.";
+            String latest = latestUserMessage(conversation, conversationBase);
+            if (!PromptUpdateApproval.approves(latest))
+                return "[NOT APPROVED] The user's latest message does not approve the change, so it was not applied. "
+                        + "Ask the user; do not try to apply it again until they approve.";
+            String approved = pendingPromptUpdate;
+            pendingPromptUpdate = null;
+            Files.writeString(mgr.systemPromptPath, approved);
+            log.info("System prompt updated with the user's approval (" + approved.length() + " chars)");
             if (!conversation.isEmpty()) {
                 String ctx = conversation.get(0).path("content").asText("");
                 int sep = ctx.indexOf("\n\n=== CURRENT CONTEXT");
-                conversation.get(0).put("content", sep >= 0 ? content + ctx.substring(sep) : content);
+                conversation.get(0).put("content", sep >= 0 ? approved + ctx.substring(sep) : approved);
             }
-            return "System prompt updated. Call get_system_prompt to verify.";
+            return "System prompt updated with the user's approval. Call get_system_prompt to verify.";
         } catch (Exception e) {
             return "Error: " + e.getMessage();
         }
+    }
+
+    /** The user's own latest message among those delivered before this turn's tool loop, or "". */
+    private static String latestUserMessage(List<ObjectNode> conversation, int conversationBase) {
+        for (int i = Math.min(conversationBase, conversation.size()) - 1; i >= 0; i--) {
+            ObjectNode m = conversation.get(i);
+            if (!"user".equals(m.path("role").asText("")) || !m.path("content").isTextual()) continue;
+            String c = m.path("content").asText("");
+            if (c.startsWith("[SCORING RESULT]") || c.startsWith("[EARLIER IMAGE")) continue;
+            return c;
+        }
+        return "";
     }
 
     // -- New tool: submit_generation --------------------------------------------
