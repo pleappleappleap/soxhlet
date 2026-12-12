@@ -36,6 +36,8 @@ public class ConversationAgent implements Runnable {
     private static final int SAFETY_LIMIT = 50;
     /** How long wait_for_result waits for the independent review before reporting it missing. */
     private static final int CRITIC_WAIT_S = 180;
+    /** How long a rendered image may wait for its CLIP score before wait_for_result reports the scoring as failed. */
+    private static final int SCORE_WAIT_S = 90;
     /**
      * There is no inpainting path yet (no mask tool, no inpaint workflow), so the agent is not told it has an
      * inpaint budget: it offered inpainting to the user and could not have done it. Set true when one exists.
@@ -99,6 +101,12 @@ public class ConversationAgent implements Runnable {
      * The user messages waiting in the queue, taken out so they are not handled a second time as a new turn
      * (they are already saved in the chat history). Any other event, and the stop signal, stays queued.
      */
+    private static String userMessageWaitingResult(String imageUuid) {
+        return "[USER MESSAGE WAITING] You stopped waiting because the user sent a message; it is shown to "
+                + "you next. The generation of " + imageUuid + " is still running. After you have read the "
+                + "message, call wait_for_result(" + imageUuid + ") again if you still need that result.";
+    }
+
     private boolean userMessageWaiting() {
         return queue.stream().anyMatch(e -> e instanceof AgentEvent.UserMessage um && !"__stop__".equals(um.text()));
     }
@@ -2162,6 +2170,18 @@ public class ConversationAgent implements Runnable {
 
                 if (!rows.isEmpty()) {
                     Map<String, Object> row = rows.get(0);
+                    // The worker inserts a placeholder row as soon as the image is rendered; the scorer fills in the
+                    // verdict a moment later. A row without a verdict has not been scored, whatever else it holds.
+                    if (row.get("verdict") == null) {
+                        double unscoredAgeS = row.get("age_s") == null ? 0 : ((Number) row.get("age_s")).doubleValue();
+                        if (unscoredAgeS >= SCORE_WAIT_S)
+                            return "[SCORING FAILED] The image " + imageUuid + " was rendered, but no scoring result "
+                                    + "arrived within " + SCORE_WAIT_S + " seconds. The CLIP scorer may be down: call "
+                                    + "check_system_status(). Do not treat this image as scored.";
+                        if (userMessageWaiting()) return userMessageWaitingResult(imageUuid);
+                        Thread.sleep(250);
+                        continue;
+                    }
                     boolean reviewPending = mgr.criticEnabled && "candidate".equals(row.get("verdict")) && row.get("critic") == null
                             && row.get("critic_error") == null;
                     double ageS = row.get("age_s") == null ? 0 : ((Number) row.get("age_s")).doubleValue();
@@ -2173,10 +2193,7 @@ public class ConversationAgent implements Runnable {
                 }
 
                 // The user has written: stop waiting so the loop can read it. The generation carries on.
-                if (userMessageWaiting())
-                    return "[USER MESSAGE WAITING] You stopped waiting because the user sent a message; it is shown to "
-                            + "you next. The generation of " + imageUuid + " is still running. After you have read the "
-                            + "message, call wait_for_result(" + imageUuid + ") again if you still need that result.";
+                if (userMessageWaiting()) return userMessageWaitingResult(imageUuid);
 
                 // Check if still in pipeline
                 UUID imageUuidObj = UUID.fromString(imageUuid);
@@ -2211,14 +2228,16 @@ public class ConversationAgent implements Runnable {
             String imagePath = (String) row.get("image_path");
             String verdict = (String) row.get("verdict");
             String rejectionReason = (String) row.get("rejection_reason");
-            double clipScore = row.get("clip_score") != null ? ((Number) row.get("clip_score")).doubleValue() : 0;
+            if (verdict == null || row.get("clip_score") == null)
+                return "[SCORING FAILED] The image " + imageUuid + " has no scoring result recorded.";
+            double clipScore = ((Number) row.get("clip_score")).doubleValue();
             Double northStarSim = row.get("north_star_similarity") != null ? ((Number) row.get("north_star_similarity")).doubleValue() : null;
             String prompt = (String) row.get("prompt");
             String sessionUuid = row.get("session_uuid").toString();
 
             StringBuilder sb = new StringBuilder("[SCORING RESULT]\n");
             sb.append("image_uuid: ").append(imageUuid).append("\n");
-            sb.append("verdict:    ").append(verdict != null ? verdict : "candidate").append("\n");
+            sb.append("verdict:    ").append(verdict).append("\n");
             if (rejectionReason != null) sb.append("rejected:   ").append(rejectionReason).append("\n");
             sb.append("\n");
             sb.append(String.format("CLIP score:       %.4f%n", clipScore));
