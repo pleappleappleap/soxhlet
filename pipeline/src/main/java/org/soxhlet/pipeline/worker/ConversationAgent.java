@@ -36,6 +36,11 @@ public class ConversationAgent implements Runnable {
     private static final int SAFETY_LIMIT = 50;
     /** How long wait_for_result waits for the independent review before reporting it missing. */
     private static final int CRITIC_WAIT_S = 180;
+    /**
+     * There is no inpainting path yet (no mask tool, no inpaint workflow), so the agent is not told it has an
+     * inpaint budget: it offered inpainting to the user and could not have done it. Set true when one exists.
+     */
+    private static final boolean INPAINTING_AVAILABLE = false;
     private static final Set<String> VALID_DECISIONS = Set.of("accept", "await_input", "give_up", "escalate");
 
     final String conversationId;
@@ -2127,9 +2132,12 @@ public class ConversationAgent implements Runnable {
             if (sessionUuid != null && !sessionUuid.isBlank()) {
                 try {
                     Budget budget = loadBudget(sessionUuid);
-                    sb.append(String.format("Budget remaining: %d retries, %d inpaints%n",
-                            budget.maxRetries() - budget.retriesUsed(),
-                            budget.maxInpaints() - budget.inpaintsUsed()));
+                    int retriesLeft = budget.maxRetries() - budget.retriesUsed();
+                    if (INPAINTING_AVAILABLE)
+                        sb.append(String.format("Budget remaining: %d retries, %d inpaints%n", retriesLeft,
+                                budget.maxInpaints() - budget.inpaintsUsed()));
+                    else
+                        sb.append(String.format("Budget remaining: %d retries%n", retriesLeft));
                 } catch (Exception ignored) {}
             }
 

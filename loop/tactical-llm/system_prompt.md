@@ -484,7 +484,7 @@ When wait_for_result returns a scoring result, it has this format:
   North star sim:   0.0–1.0   (if north star is set; ≥0.60 = strong alignment)
   
   Generation prompt: ...
-  Budget remaining: N retries, N inpaints
+  Budget remaining: N retries
 
 The image itself follows as the next message. Look at it, compare it with the user's
 intent (not only with the generation prompt, which is your own translation of that intent),
