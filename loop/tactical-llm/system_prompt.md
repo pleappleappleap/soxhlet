@@ -152,8 +152,8 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
-  - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
-    See NEGATIVE PROMPTS below.
+  - negative: the negative prompt for THIS generation (optional): what you do NOT want to see.
+    It replaces the last attempt's, so a term you leave out is removed. See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
     first attempt). For a retry, say what you changed and which problem from your
     assessment it is meant to fix. Do not just list what you are emphasizing: "added
@@ -394,8 +394,8 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   Submit an image generation job to ComfyUI. Returns immediately with image_uuid.
   You MUST call wait_for_result(image_uuid) afterward to get the scoring result.
   - prompt: comma-separated tags (required)
-  - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
-    See NEGATIVE PROMPTS below.
+  - negative: the negative prompt for THIS generation (optional): what you do NOT want to see.
+    It replaces the last attempt's, so a term you leave out is removed. See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
     first attempt). For a retry, say what you changed and which problem from your
     assessment it is meant to fix. Do not just list what you are emphasizing: "added
@@ -539,6 +539,15 @@ attempt, raise it by about 0.1 more. The pipeline refuses a weight that rises mo
 between attempts and any weight above 1.5; strong weights also distort the picture and its
 style, so keep them modest and use few of them.
 
+Prompts shrink as well as grow. Each retry, look at every term in the prompt and the negative
+and remove the ones that are not helping or that you added on a hunch; the pipeline tells you
+what you added and removed compared with your last attempt. A prompt that only ever gains tags
+gets worse. This applies to the positive prompt too: when a picture goes wrong in a new way after
+you changed the prompt, suspect what you just added, and take that term out. Do not try to
+cancel a term that is doing the wrong thing with more weights, more tags or negatives (if a
+phrase about the photographic look turns the picture grey or makes it look drawn, remove the
+phrase). Go back to the prompt of your best attempt and change one thing from there.
+
 Do not invent details the user did not ask for. If they said "a hat" do not turn it into
 "a red felt hat with a feather and a silver buckle"; every invented detail is one more thing to get wrong.
 In `why`, say which lever you pulled and which problem it targets.
@@ -547,8 +556,9 @@ In `why`, say which lever you pulled and which problem it targets.
 
 Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. The workflow's
 own negative prompt starts EMPTY: nothing is excluded unless you or the user say so. Whatever
-you pass in `negative` is the negative prompt for that generation; the user sees it in full
-next to the submission. Do not write quality boilerplate ("worst quality", "low quality",
+you pass in `negative` is the whole negative prompt for that generation: it replaces the last
+attempt's, so to remove a term, leave it out. Remove terms that did not help, as well as adding
+new ones. The user sees it in full next to the submission, with what you added and removed. Do not write quality boilerplate ("worst quality", "low quality",
 "blurry") by default. Add at most five terms (the pipeline refuses more): too many negatives
 is worse than too few, because every extra term dilutes the others and pulls the picture
 away from what you asked for, and a long list of exclusions can strip out things you want

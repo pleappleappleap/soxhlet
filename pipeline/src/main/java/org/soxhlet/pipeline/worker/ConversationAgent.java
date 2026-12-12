@@ -640,7 +640,7 @@ public class ConversationAgent implements Runnable {
                 "You MUST call wait_for_result(image_uuid) afterward to get the scoring result.",
                 Map.of(
                     "prompt",    "Comma-separated tag prompt",
-                    "negative",  "Comma-separated terms to ADD to the negative prompt: what you do NOT want to see (e.g. bad hands, extra fingers). Never put 'not X' in the positive prompt",
+                    "negative",  "The negative prompt for THIS generation, comma-separated: what you do NOT want to see. It replaces the last attempt's, so a term you leave out is removed. Never put 'not X' in the positive prompt",
                     "why",       "One or two sentences for the user: for a retry, which problems from your assessment this change addresses and what you changed (required for retries)",
                     "workflow",  "(optional) workflow filename from get_available_models",
                     "model",     "(optional) sd15 | flux | auto",
@@ -909,24 +909,46 @@ public class ConversationAgent implements Runnable {
         return out;
     }
 
+    /** What a submission would use, in the form the guards and the change summary compare. */
+    private ApproachGuard.Use proposedUse(JsonNode args) {
+        String wf = args.path("workflow").asText("");
+        if (wf.isBlank()) {
+            List<String> available = listWorkflowNames();
+            if (!available.isEmpty()) wf = available.get(0);
+        }
+        String negative = NegativePrompt.merge(workflowBaseNegative(wf), args.path("negative").asText("").strip());
+        ObjectNode params = WorkflowParams.normalize(args.path("params")).normalized();
+        boolean extras = (args.path("loras").isArray() && args.path("loras").size() > 0)
+                || (args.path("graph_ops").isArray() && args.path("graph_ops").size() > 0);
+        return new ApproachGuard.Use(args.path("prompt").asText("").strip(), negative, params.toString(), wf, extras);
+    }
+
+    /** What a submission changes from the last attempt of this request, added and removed. Empty on a first attempt. */
+    private String changeFromLast(JsonNode args) {
+        try {
+            List<ApproachGuard.Use> earlier = earlierUses();
+            if (earlier.isEmpty()) return "";
+            ApproachGuard.Use prev = earlier.get(earlier.size() - 1), cur = proposedUse(args);
+            return Progression.diff(new Progression.Row("", prev.prompt(), prev.negative(), prev.paramsJson(), null, List.of()),
+                    new Progression.Row("", cur.prompt(), cur.negative(), cur.paramsJson(), null, List.of()));
+        } catch (Exception e) {
+            log.warning("Could not summarise the change from the last attempt: " + e);
+            return "";
+        }
+    }
+
+    private String changedLine(JsonNode args) {
+        String c = changeFromLast(args);
+        return c.isEmpty() ? "" : "\n\nChanged from the last attempt: " + c;
+    }
+
     /** The approach guard's verdict on a proposed submission. A failure to check is logged, never a block. */
     private java.util.Optional<String> approachBlock(String argsJson) {
         try {
             JsonNode args = mgr.mapper.readTree(argsJson);
             List<ApproachGuard.Use> earlier = earlierUses();
             if (earlier.size() < ApproachGuard.WORDING_ONLY_LIMIT) return java.util.Optional.empty();
-            String wf = args.path("workflow").asText("");
-            if (wf.isBlank()) {
-                List<String> available = listWorkflowNames();
-                if (!available.isEmpty()) wf = available.get(0);
-            }
-            String base = workflowBaseNegative(wf);
-            String negative = NegativePrompt.merge(base, args.path("negative").asText("").strip());
-            ObjectNode params = WorkflowParams.normalize(args.path("params")).normalized();
-            boolean extras = (args.path("loras").isArray() && args.path("loras").size() > 0)
-                    || (args.path("graph_ops").isArray() && args.path("graph_ops").size() > 0);
-            ApproachGuard.Use proposed = new ApproachGuard.Use(args.path("prompt").asText("").strip(), negative,
-                    params.toString(), wf, extras);
+            ApproachGuard.Use proposed = proposedUse(args);
             List<RetryGuard.Attempt> attempts = loadAttempts();
             Double lastIntent = attempts.isEmpty() ? null : attempts.get(attempts.size() - 1).intentScore();
             return ApproachGuard.evaluate(earlier, proposed, lastIntent);
@@ -1072,22 +1094,11 @@ public class ConversationAgent implements Runnable {
         }
     }
 
-    /**
-     * What the negative prompt is for this generation: the workflow's own plus this attempt's additions,
-     * exactly as the worker will merge them. Says what was added and shows the result in full.
-     */
+    /** The negative prompt this generation will use, in full. */
     private String negativeNote(String requested, String workflowName) {
         String base = workflowBaseNegative(workflowName);
-        if (base == null) return requested.isEmpty() ? "" : "\n\nAdded to the negative prompt: " + requested;
-        String effective = NegativePrompt.merge(base, requested);
-        List<String> added = NegativePrompt.novel(base, requested);
-        String what;
-        if (requested.isEmpty()) what = "Nothing added to the negative prompt.";
-        else if (added.isEmpty()) what = "Nothing added to the negative prompt: those terms are already in it.";
-        else what = "Added to the negative prompt: " + String.join(", ", added);
-        return "\n\n" + what + (effective.isBlank()
-                ? "\nThe negative prompt is empty."
-                : "\nThe negative prompt now reads: " + effective);
+        String effective = NegativePrompt.merge(base == null ? "" : base, requested);
+        return effective.isBlank() ? "\nThe negative prompt is empty." : "\nThe negative prompt reads: " + effective;
     }
 
     /** What a generation is about to use: workflow, checkpoint, size, sampler, LoRAs and the prompt. */
@@ -1126,7 +1137,8 @@ public class ConversationAgent implements Runnable {
                 + (why.isEmpty() ? "" : (problems.isEmpty() ? "" : "What I am changing: ") + why + "\n\n")
                 + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
                 + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt)
-                + negativeNote(negative, workflow);
+                + changedLine(args)
+                + "\n" + negativeNote(negative, workflow);
     }
 
     /** One-line description of a tool call for the user, or null when it needs none. */
@@ -1757,10 +1769,14 @@ public class ConversationAgent implements Runnable {
             if (state == null) return "Error: failed to queue generation. Call check_system_status() to investigate.";
 
             String imageUuid = state.get("image_uuid");
+            String changed = changeFromLast(args);
             return mgr.mapper.createObjectNode()
                     .put("status", "submitted")
                     .put("image_uuid", imageUuid)
-                    .put("message", "Generation submitted. Call wait_for_result(\"" + imageUuid + "\") to poll for the result.")
+                    .put("message", "Generation submitted. Call wait_for_result(\"" + imageUuid + "\") to poll for the result."
+                            + (changed.isEmpty() ? "" : " Changed from your last attempt: " + changed
+                            + ". Each retry, check every term in the prompt and the negative: remove what is not "
+                            + "helping, as well as adding what is missing."))
                     .toString();
         } catch (Exception e) {
             return "Error: " + e.getMessage();
