@@ -99,6 +99,10 @@ public class ConversationAgent implements Runnable {
      * The user messages waiting in the queue, taken out so they are not handled a second time as a new turn
      * (they are already saved in the chat history). Any other event, and the stop signal, stays queued.
      */
+    private boolean userMessageWaiting() {
+        return queue.stream().anyMatch(e -> e instanceof AgentEvent.UserMessage um && !"__stop__".equals(um.text()));
+    }
+
     private List<String> takeQueuedUserMessages() {
         List<AgentEvent> waiting = new ArrayList<>();
         queue.drainTo(waiting);
@@ -2108,6 +2112,12 @@ public class ConversationAgent implements Runnable {
                     }
                     return buildWaitForResultResponse(imageUuid, row);
                 }
+
+                // The user has written: stop waiting so the loop can read it. The generation carries on.
+                if (userMessageWaiting())
+                    return "[USER MESSAGE WAITING] You stopped waiting because the user sent a message; it is shown to "
+                            + "you next. The generation of " + imageUuid + " is still running. After you have read the "
+                            + "message, call wait_for_result(" + imageUuid + ") again if you still need that result.";
 
                 // Check if still in pipeline
                 UUID imageUuidObj = UUID.fromString(imageUuid);

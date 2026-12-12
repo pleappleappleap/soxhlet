@@ -1060,9 +1060,7 @@ function sendChat(text) {
     status('Chat not connected — reconnecting…');
     return;
   }
-  appendChatMsg('user', text);
-  document.getElementById('btn-send').disabled = true;
-  document.getElementById('chat-input').disabled = true;
+  appendChatMsg('user', text);   // the input stays usable: a message sent while the agent works is read at once
 
   state.chatWs.send(JSON.stringify({
     conversation_id: state.activeConvId || '',
