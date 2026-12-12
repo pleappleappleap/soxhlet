@@ -24,19 +24,24 @@ public class HistoryController {
     public Map<String, Object> history(
             @RequestParam(name = "conversation_id", defaultValue = "") String conversationId,
             @RequestParam(name = "workflow_id", defaultValue = "") String workflowId,
-            @RequestParam(name = "limit", defaultValue = "50") int limit) {
+            @RequestParam(name = "limit", defaultValue = "50") int limit,
+            @RequestParam(name = "before_id", defaultValue = "0") long beforeId) {
 
         if (conversationId.isBlank()) {
-            return Map.of("ok", true, "chat", List.of(), "feedback", List.of());
+            return Map.of("ok", true, "chat", List.of(), "feedback", List.of(), "has_more", false);
         }
 
+        // The newest `limit` messages, or with before_id the `limit` messages just before that one,
+        // oldest first. One extra row is read to learn whether anything older remains.
         List<Map<String, Object>> chatRaw = jdbc.queryForList(
-                "SELECT role, content, created_at FROM (" +
-                "  SELECT role, content, created_at FROM chat_messages " +
-                "  WHERE conversation_id = :convId " +
-                "  ORDER BY created_at DESC LIMIT :limit" +
-                ") sub ORDER BY created_at ASC",
-                Map.of("convId", UUID.fromString(conversationId), "limit", limit));
+                "SELECT id, role, content, created_at FROM (" +
+                "  SELECT id, role, content, created_at FROM chat_messages " +
+                "  WHERE conversation_id = :convId AND (:beforeId = 0 OR id < :beforeId) " +
+                "  ORDER BY id DESC LIMIT :limit" +
+                ") sub ORDER BY id ASC",
+                Map.of("convId", UUID.fromString(conversationId), "limit", limit + 1, "beforeId", beforeId));
+        boolean hasMore = chatRaw.size() > limit;
+        if (hasMore) chatRaw = chatRaw.subList(1, chatRaw.size());   // drop the extra, oldest row
 
         List<Map<String, Object>> feedbackRaw;
         if (!workflowId.isBlank()) {
@@ -59,6 +64,7 @@ public class HistoryController {
         return Map.of(
                 "ok", true,
                 "chat", toStringDates(chatRaw),
+                "has_more", hasMore,
                 "feedback", toStringDates(feedbackRaw));
     }
 

@@ -504,10 +504,6 @@ window.addEventListener('error', e => showFatal('Page error: ' + e.message + ' (
 window.addEventListener('unhandledrejection', e => showFatal('Page error: ' + (e.reason?.message || e.reason)));
 
 // ── State ──────────────────────────────────────────────────────────────────────
-// How many chat messages to load for a conversation. A run with many images has far more
-// than 30 (each generation adds several), so the window must reach back to the start.
-const CHAT_HISTORY_LIMIT = 2000;
-
 const state = {
   // conversations: [{ conversation_id, name, expanded, workflows: [{workflow_id, name, workflow_path, run_id, conversation_id}] }]
   conversations:  [],
@@ -636,10 +632,7 @@ function connectChatWs() {
 
 async function reloadHistory() {
   if (!state.activeConvId) return;
-  const hist = await api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`);
-  const msgs = document.getElementById('chat-messages');
-  msgs.innerHTML = '';
-  (hist.chat || []).forEach(m => appendChatMsg(m.role, m.content, m.created_at));
+  await loadChat(state.activeConvId);
   document.getElementById('btn-send').disabled = false;
   document.getElementById('chat-input').disabled = false;
   loadGallery(state.activeConvId);
@@ -880,15 +873,13 @@ async function switchConversation(convId) {
   loadGallery(convId);
 
   // Load chat history
-  const msgs = document.getElementById('chat-messages');
-  msgs.innerHTML = '';
+  document.getElementById('chat-messages').innerHTML = '';
   document.getElementById('btn-send').disabled = true;
   try {
-    const hist = await api('GET', `/history?conversation_id=${convId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`);
-    if (hist.chat?.length) {
-      hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
-    }
-  } catch {}
+    await loadChat(convId);
+  } catch (e) {
+    showFatal('Could not load the conversation history: ' + e.message);
+  }
 
   updateChatEnabled();
   saveState();
@@ -911,19 +902,16 @@ async function selectWorkflow(wf) {
 
   // Clear chat and disable input synchronously (before any await) so the user
   // cannot send a message that would then be wiped when history arrives.
-  const msgs = document.getElementById('chat-messages');
-  msgs.innerHTML = '';
+  document.getElementById('chat-messages').innerHTML = '';
   document.getElementById('btn-send').disabled = true;
 
   // Restore chat history from the server.
   if (state.activeConvId && wf.workflow_id) {
     try {
-      const hist = await api('GET',
-        `/history?conversation_id=${state.activeConvId}&workflow_id=${wf.workflow_id}&limit=${CHAT_HISTORY_LIMIT}`);
-      if (hist.chat?.length) {
-        hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
-      }
-    } catch {}
+      await loadChat(state.activeConvId);
+    } catch (e) {
+      showFatal('Could not load the conversation history: ' + e.message);
+    }
   }
   updateChatEnabled();
   saveState();
@@ -948,8 +936,7 @@ function fmtMsgTime(ts) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString()} ${time}`;
 }
 
-function appendChatMsg(role, text, ts) {
-  const msgs = document.getElementById('chat-messages');
+function chatMsgEl(role, text, ts) {
   const el = document.createElement('div');
   el.className = `chat-msg ${role}`;
   if (role !== 'system') el.dataset.time = fmtMsgTime(ts);
@@ -958,10 +945,60 @@ function appendChatMsg(role, text, ts) {
   } else {
     el.innerHTML = renderMarkdown(text);
   }
+  return el;
+}
+
+function appendChatMsg(role, text, ts) {
+  const msgs = document.getElementById('chat-messages');
+  const el = chatMsgEl(role, text, ts);
   msgs.appendChild(el);
   msgs.scrollTop = msgs.scrollHeight;
   return el;
 }
+
+// Chat history is loaded a page at a time: the newest CHAT_PAGE messages first, and the
+// next older page when the user scrolls to the top.
+const CHAT_PAGE = 50;
+const chatPaging = { convId: null, oldestId: null, hasMore: false, loading: false };
+
+async function loadChat(convId) {
+  const msgs = document.getElementById('chat-messages');
+  msgs.innerHTML = '';
+  Object.assign(chatPaging, { convId, oldestId: null, hasMore: false, loading: false });
+  if (!convId) return;
+  const hist = await api('GET', `/history?conversation_id=${convId}&limit=${CHAT_PAGE}`);
+  if (chatPaging.convId !== convId) return;           // the user switched conversation meanwhile
+  (hist.chat || []).forEach(m => appendChatMsg(m.role, m.content, m.created_at));
+  chatPaging.oldestId = hist.chat?.length ? hist.chat[0].id : null;
+  chatPaging.hasMore = !!hist.has_more;
+}
+
+async function loadOlderChat() {
+  if (chatPaging.loading || !chatPaging.hasMore || !chatPaging.convId) return;
+  chatPaging.loading = true;
+  const convId = chatPaging.convId;
+  const msgs = document.getElementById('chat-messages');
+  try {
+    const hist = await api('GET',
+      `/history?conversation_id=${convId}&limit=${CHAT_PAGE}&before_id=${chatPaging.oldestId}`);
+    if (chatPaging.convId !== convId) return;
+    const before = msgs.scrollHeight;
+    const frag = document.createDocumentFragment();
+    (hist.chat || []).forEach(m => frag.appendChild(chatMsgEl(m.role, m.content, m.created_at)));
+    msgs.insertBefore(frag, msgs.firstChild);
+    msgs.scrollTop += msgs.scrollHeight - before;      // keep what the user was reading in place
+    if (hist.chat?.length) chatPaging.oldestId = hist.chat[0].id;
+    chatPaging.hasMore = !!hist.has_more;
+  } catch (e) {
+    showFatal('Could not load earlier messages: ' + e.message);
+  } finally {
+    chatPaging.loading = false;
+  }
+}
+
+document.getElementById('chat-messages').addEventListener('scroll', e => {
+  if (e.target.scrollTop < 120) loadOlderChat();
+});
 
 let _streamEl = null;
 let _streamText = '';
@@ -1222,14 +1259,8 @@ api('GET', '/conversations').then(convs => {
   if (initConv) {
     loadGallery(state.activeConvId);
   }
-  api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`)
-    .then(hist => {
-      if (hist.chat?.length) {
-        const msgs = document.getElementById('chat-messages');
-        msgs.innerHTML = '';
-        hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
-      }
-    }).catch(e => showFatal('Could not load the conversation history: ' + e.message));
+  loadChat(state.activeConvId)
+    .catch(e => showFatal('Could not load the conversation history: ' + e.message));
 }).catch(e => showFatal('Could not load the conversations: ' + e.message));
 
 </script>
