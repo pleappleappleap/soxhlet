@@ -37,6 +37,7 @@ public class ConversationAgentManager {
     final ContextService contextService;
     final RestClient llmClient;
     final org.soxhlet.pipeline.service.ImageSource images;
+    final IntentChecks intentChecks;
     final RestClient comfyuiClient;
     final RestClient searxngClient;
     final GalleryBroadcastService galleryBroadcast;
@@ -61,6 +62,7 @@ public class ConversationAgentManager {
             ApplicationContext applicationContext,
             @Qualifier("tacticalLlmClient")  RestClient llmClient,
             org.soxhlet.pipeline.service.ImageSource images,
+            IntentChecks intentChecks,
             @Qualifier("comfyuiClient")      RestClient comfyuiClient,
             @Qualifier("searxngClient")      RestClient searxngClient,
             @Value("${tactical-llm.restart-script:loop/tactical_llm.sh}") String llmRestartScript,
@@ -82,6 +84,7 @@ public class ConversationAgentManager {
         this.criticEnabled    = criticEnabled;
         this.llmClient        = llmClient;
         this.images = images;
+        this.intentChecks = intentChecks;
         this.comfyuiClient    = comfyuiClient;
         this.searxngClient    = searxngClient;
         this.systemPromptPath = Path.of(systemPromptFile).toAbsolutePath().normalize();

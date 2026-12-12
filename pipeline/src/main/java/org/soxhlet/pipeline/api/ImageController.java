@@ -25,6 +25,15 @@ public class ImageController {
         this.images = images;
     }
 
+    /** The cheap checks recorded for an image (see SettingCheck), with what each was checked against. */
+    @GetMapping("/image/{imageUuid}/checks")
+    public List<Map<String, Object>> checks(@PathVariable String imageUuid) {
+        return jdbc.queryForList(
+                "SELECT check_name, phrase, target_sim, rival_sim, rival_phrase, margin, truncated, error, created_at::text " +
+                "FROM image_checks WHERE image_uuid = :id ORDER BY check_name",
+                Map.of("id", java.util.UUID.fromString(imageUuid)));
+    }
+
     @GetMapping("/image/{imageUuid}")
     public ResponseEntity<byte[]> getImage(@PathVariable String imageUuid) {
         List<String> paths = jdbc.queryForList(

@@ -148,6 +148,7 @@ public class ConversationAgent implements Runnable {
             // The title comes from the first message, so name the conversation now, not when a long turn ends
             // (a restart or a failure part-way would leave it untitled).
             maybeAutoTitle(messages);
+            refreshRequestChecks();
 
             // Once any message in this conversation has named a style, never ask about it again.
             // (MLX server requires exactly one system message at the start; we cannot insert a second.)
@@ -295,6 +296,7 @@ public class ConversationAgent implements Runnable {
             for (String sent : takeQueuedUserMessages()) {
                 log.info("User message received during the turn [" + conversationId.substring(0, 8) + "]");
                 announce("I have your message and will act on it before my next step.");
+                refreshRequestChecks();
                 conversation.add(mgr.mapper.createObjectNode().put("role", "user").put("content",
                         "[USER MESSAGE, sent while you were working]\n" + sent
                         + "\n\nRead it now. It comes before anything else you were doing: if it corrects or redirects "
@@ -1976,6 +1978,42 @@ public class ConversationAgent implements Runnable {
         } catch (Exception e) {
             return "Error: " + e.getMessage();
         }
+    }
+
+    // -- What the request says an image must show -----------------------------------
+
+    /**
+     * Works out, in the background and from the user's own words, the short phrases each image is checked against,
+     * keeps them, and tells the user what they are. A failure is reported to the user, not swallowed.
+     */
+    private void refreshRequestChecks() {
+        Thread.ofVirtual().start(() -> {
+            try {
+                List<String> said = mgr.jdbc.queryForList(
+                        "SELECT content FROM chat_messages WHERE conversation_id = :c AND role = 'user' " +
+                        "AND COALESCE(kind, 'chat') NOT IN ('scoring', 'note') ORDER BY id",
+                        Map.of("c", UUID.fromString(conversationId)), String.class);
+                if (said.isEmpty()) return;
+                ObjectNode checks = mgr.intentChecks.derive(said);
+                List<String> before = mgr.jdbc.queryForList(
+                        "SELECT checks::text FROM request_checks WHERE conversation_id = :c AND checks IS NOT NULL " +
+                        "ORDER BY id DESC LIMIT 1", Map.of("c", UUID.fromString(conversationId)), String.class);
+                if (!before.isEmpty() && mgr.mapper.readTree(before.get(0)).equals(checks)) return;   // nothing new to say
+                mgr.jdbc.update("INSERT INTO request_checks (conversation_id, checks) VALUES (:c, :j)",
+                        new MapSqlParameterSource().addValue("c", UUID.fromString(conversationId))
+                                .addValue("j", pgJson(checks.toString())));
+                announce("What I will check each image against, from your words (recorded only for now; nothing "
+                        + "is rejected on it): " + IntentChecks.describe(checks) + ". Tell me if that is wrong.");
+            } catch (Exception e) {
+                log.severe("Could not work out the checks of " + conversationId + ": " + e);
+                try {
+                    mgr.jdbc.update("INSERT INTO request_checks (conversation_id, error) VALUES (:c, :e)",
+                            Map.of("c", UUID.fromString(conversationId), "e", String.valueOf(e.getMessage())));
+                } catch (Exception ignored) { /* already logged above */ }
+                announce("I could not work out what to check each image against from your request ("
+                        + e.getMessage() + "), so no setting check is recorded for now.");
+            }
+        });
     }
 
     // -- The workflow's state, carried from one submission to the next ------------

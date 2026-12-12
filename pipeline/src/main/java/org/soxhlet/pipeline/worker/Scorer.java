@@ -39,6 +39,7 @@ public class Scorer {
 
     private final RestClient clipClient;
     private final Critic critic;
+    private final SettingCheck settingCheck;
     private final NamedParameterJdbcTemplate jdbc;
     private final JmsTemplate jmsTemplate;
     private final ObjectMapper mapper;
@@ -47,12 +48,14 @@ public class Scorer {
     public Scorer(
             @Qualifier("clipScorerClient") RestClient clipClient,
             Critic critic,
+            SettingCheck settingCheck,
             NamedParameterJdbcTemplate jdbc,
             JmsTemplate jmsTemplate,
             ObjectMapper mapper,
             PlatformTransactionManager txManager) {
         this.clipClient = clipClient;
         this.critic = critic;
+        this.settingCheck = settingCheck;
         this.jdbc = jdbc;
         this.jmsTemplate = jmsTemplate;
         this.mapper = mapper;
@@ -240,6 +243,7 @@ public class Scorer {
 
         // Only after the commit: the critic updates this row from another thread.
         if ("candidate".equals(finalVerdict)) critic.reviewAsync(imageUuid, imagePath);
+        settingCheck.checkAsync(imageUuid, conversationId, imagePath);   // recorded for every image, rejected or not
     }
 
     private ObjectNode buildVerdictMessage(
