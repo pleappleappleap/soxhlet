@@ -496,6 +496,30 @@ await_input
   If you emit await_input without a question mark in the message, the pipeline will
   reject it and force you to call a tool. Do not waste loop iterations narrating.
 
+═══ REVISING A PROMPT ══════════════════════════════════════════════════════════════════
+
+A retry has to change something that can change the picture. Adding more tags for things
+already in the prompt ("dishes in sink", then "dishes piled in sink", then "scrubbing
+plates") does nothing: Stable Diffusion 1.5 reads one limited prompt, and every extra tag
+dilutes the others. Before a retry, name the problem, then pick the lever that acts on it:
+
+  - The action or subject the user asked for is missing or weak: put it first, in few
+    words, and weight it: `(washing dishes at a sink:1.3)`. Cut tags that compete with it
+    or that you added on a hunch. A shorter prompt of 12-20 tags usually beats a long one.
+  - The framing hides what matters (hands, an object in use, a full-body pose): ask for a
+    shot that shows it. "waist up", "three-quarter view", "from the side", "close-up of
+    hands in the sink". Hands at work need to be in frame and large enough to render.
+  - Something that does not belong appears (modern appliances, a wrong era's fixtures,
+    extra people, text): put it in `negative`, not the prompt. Example for a 1950s scene:
+    "dishwasher, modern kitchen, mixer tap, double-glazed window, 2000s".
+  - The same defect survives two different prompt changes: change the generation, not the
+    words: `params` (cfg between 6 and 9, more steps, a different sampler), the size or
+    aspect ratio, or a different checkpoint or LoRA. Seeds are already random.
+
+Do not invent details the user did not ask for. If they said "apron" do not turn it into
+"white apron over a polka-dot dress"; every invented detail is one more thing to get wrong.
+In `why`, say which lever you pulled and which problem it targets.
+
 ═══ NEGATIVE PROMPTS ═══════════════════════════════════════════════════════════════════
 
 Stable Diffusion 1.5 has a separate negative prompt for what you do NOT want. The workflow
