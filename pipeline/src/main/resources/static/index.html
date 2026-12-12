@@ -620,9 +620,25 @@ function connectChatWs() {
       }
     } catch {}
   };
-  ws.onopen = () => { if (state.activeConvId) subscribeConversation(state.activeConvId); };
+  ws.onopen = () => {
+    if (state.activeConvId) subscribeConversation(state.activeConvId);
+    // A reconnect means the server restarted: show what it recorded while this page was cut off.
+    if (state.chatWsSeen) reloadHistory().catch(e => showFatal('Could not reload the conversation: ' + e.message));
+    state.chatWsSeen = true;
+  };
   ws.onclose = () => setTimeout(connectChatWs, 3000);
   state.chatWs = ws;
+}
+
+async function reloadHistory() {
+  if (!state.activeConvId) return;
+  const hist = await api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=30`);
+  const msgs = document.getElementById('chat-messages');
+  msgs.innerHTML = '';
+  (hist.chat || []).forEach(m => appendChatMsg(m.role, m.content, m.created_at));
+  document.getElementById('btn-send').disabled = false;
+  document.getElementById('chat-input').disabled = false;
+  loadGallery(state.activeConvId);
 }
 
 // ── Gallery event handlers ────────────────────────────────────────────────────
