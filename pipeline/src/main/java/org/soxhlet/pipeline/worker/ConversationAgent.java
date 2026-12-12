@@ -800,6 +800,49 @@ public class ConversationAgent implements Runnable {
     }
 
     /**
+     * What is wrong with the most recent image in this conversation, from the agent's own recorded
+     * issues and the reviewer's major defects. Taken from the records, so the user is told the
+     * problem whatever wording the model chose for its note. Empty when there is no earlier image.
+     */
+    private String lastImageProblems() {
+        try {
+            List<Map<String, Object>> rows = mgr.jdbc.queryForList(
+                    "SELECT agent_issues, critic::text AS critic FROM images WHERE conversation_id = :c " +
+                    "ORDER BY created_at DESC LIMIT 1",
+                    Map.of("c", UUID.fromString(conversationId)));
+            if (rows.isEmpty()) return "";
+            java.util.LinkedHashSet<String> found = new java.util.LinkedHashSet<>();
+            Object issues = rows.get(0).get("agent_issues");
+            if (issues instanceof java.sql.Array arr) {
+                for (Object o : (Object[]) arr.getArray()) addProblem(found, String.valueOf(o));
+            }
+            Object critic = rows.get(0).get("critic");
+            if (critic != null) {
+                for (JsonNode d : mgr.mapper.readTree(critic.toString()).path("defects"))
+                    if ("major".equals(d.path("severity").asText())) addProblem(found, d.path("text").asText());
+            }
+            if (found.isEmpty()) return "";
+            StringBuilder out = new StringBuilder("What is wrong with the last image:");
+            int n = 0;
+            for (String f : found) {
+                if (++n > 6) break;
+                out.append("\n- ").append(f);
+            }
+            return out.append("\n\n").toString();
+        } catch (Exception e) {
+            log.warning("Could not read the last image's problems: " + e.getMessage());
+            return "";
+        }
+    }
+
+    private static void addProblem(java.util.Set<String> into, String raw) {
+        for (String line : raw.split("\\R")) {
+            String t = line.strip().replaceFirst("^[-*•]\\s*", "").strip();
+            if (!t.isEmpty()) into.add(t);
+        }
+    }
+
+    /**
      * Says what the negative prompt change really is. Terms already in the previous image's
      * negative prompt are not new, so they are not reported as added.
      */
@@ -860,7 +903,9 @@ public class ConversationAgent implements Runnable {
         String prompt = args.path("prompt").asText("");
         String negative = args.path("negative").asText("").strip();
         String why = args.path("why").asText("").strip();
-        return (why.isEmpty() ? "" : why + "\n\n")
+        String problems = lastImageProblems();
+        return problems
+                + (why.isEmpty() ? "" : (problems.isEmpty() ? "" : "What I am changing: ") + why + "\n\n")
                 + "Submitting the generation" + (parts.isEmpty() ? "" : ": " + String.join(", ", parts))
                 + (prompt.isBlank() ? "" : "\n\nPrompt: " + prompt)
                 + negativeNote(negative);

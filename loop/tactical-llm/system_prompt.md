@@ -155,8 +155,12 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
     See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
-    first attempt). For a retry, say which problems from your assessment this change
-    addresses and what you changed. The user sees this next to the submission.
+    first attempt). For a retry, say what you changed and which problem from your
+    assessment it is meant to fix. Do not just list what you are emphasizing: "added
+    clear distinct fingers" says nothing; "the left hand has six fingers, so I added
+    'five fingers' and put 'extra fingers' in the negative prompt" does. The user sees
+    the problems from your assessment listed above your note, so do not repeat them in
+    full; tie your change to them.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: KSampler/EmptyLatentImage overrides object (optional)
@@ -373,8 +377,12 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
   - negative: terms to ADD to the negative prompt (optional): what you do NOT want to see.
     See NEGATIVE PROMPTS below.
   - why: one or two sentences for the user (required for every retry; optional for the
-    first attempt). For a retry, say which problems from your assessment this change
-    addresses and what you changed. The user sees this next to the submission.
+    first attempt). For a retry, say what you changed and which problem from your
+    assessment it is meant to fix. Do not just list what you are emphasizing: "added
+    clear distinct fingers" says nothing; "the left hand has six fingers, so I added
+    'five fingers' and put 'extra fingers' in the negative prompt" does. The user sees
+    the problems from your assessment listed above your note, so do not repeat them in
+    full; tie your change to them.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
   - params: KSampler/EmptyLatentImage overrides object (optional)
