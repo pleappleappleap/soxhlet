@@ -138,7 +138,8 @@ public class ComfyUiWorker {
         } catch (Exception e) {
             log.warning("Generation processing failed for " + imageUuid + ": " + e.getMessage());
             String errMsg = e.getMessage();
-            if (errMsg != null && (errMsg.contains(" 4") || errMsg.contains("prompt_outputs_failed_validation"))) {
+            if (e instanceof LostGenerationException
+                    || (errMsg != null && (errMsg.contains(" 4") || errMsg.contains("prompt_outputs_failed_validation")))) {
                 log.warning("Terminal client error for " + imageUuid + " - removing from pending queue to stop retry loop");
                 try {
                     jdbc.update("DELETE FROM pending_generations WHERE image_uuid = :id::uuid", Map.of("id", imageUuid));
@@ -148,6 +149,15 @@ public class ComfyUiWorker {
                 // Agent detects this via wait_for_result tool (missing row in all pipeline tables)
             }
         }
+    }
+
+    /**
+     * A generation that will never finish (ComfyUI forgot it, or it timed out). It is taken off the queue:
+     * left there, the scheduler picks it again every two seconds and waits for it again, and nothing behind
+     * it ever runs.
+     */
+    private static final class LostGenerationException extends RuntimeException {
+        LostGenerationException(String message) { super(message); }
     }
 
     private void resumeGeneration(String imageUuid, String existingPromptId, JsonNode msg) throws Exception {
@@ -667,10 +677,10 @@ public class ComfyUiWorker {
                 if (i > 0) Thread.sleep(2000);
                 if (historyComplete(promptId)) return;
                 if (i % 5 == 0 && !comfyKnowsPrompt(promptId))
-                    throw new RuntimeException("ComfyUI no longer has prompt " + promptId
+                    throw new LostGenerationException("ComfyUI no longer has prompt " + promptId
                             + " (it was probably restarted); the generation was lost");
             }
-            throw new RuntimeException("Timed out waiting for ComfyUI prompt " + promptId);
+            throw new LostGenerationException("Timed out waiting for ComfyUI prompt " + promptId);
         }
 
         // WebSocket path with history fallback
@@ -701,7 +711,7 @@ public class ComfyUiWorker {
             } catch (TimeoutException ignored) {}
             if (!done.isDone() && historyComplete(promptId)) done.complete(null);
         }
-        if (!done.isDone()) throw new RuntimeException("Timed out waiting for ComfyUI prompt " + promptId);
+        if (!done.isDone()) throw new LostGenerationException("Timed out waiting for ComfyUI prompt " + promptId);
     }
 
     /** Whether ComfyUI has the prompt running or waiting. A failed check counts as "yes": it is logged, never a verdict. */
