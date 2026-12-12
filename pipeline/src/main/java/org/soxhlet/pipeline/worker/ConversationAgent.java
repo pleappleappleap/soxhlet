@@ -113,6 +113,9 @@ public class ConversationAgent implements Runnable {
         stopReason = null;
         try {
             List<ObjectNode> messages = buildConversation(conversationId);
+            // The title comes from the first message, so name the conversation now, not when a long turn ends
+            // (a restart or a failure part-way would leave it untitled).
+            maybeAutoTitle(messages);
 
             // Once any message in this conversation has named a style, never ask about it again.
             // (MLX server requires exactly one system message at the start; we cannot insert a second.)
