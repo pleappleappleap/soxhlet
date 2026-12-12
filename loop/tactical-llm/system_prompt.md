@@ -187,16 +187,16 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   2. Put every element that is missing or wrong in `issues`, one per line. Write "none"
      only if you checked every element and found nothing. If the intent sets a period
      or place, also look for things that do not belong in it: modern fixtures and
-     appliances (a dishwasher, a mixer tap, double-glazed windows), clothing or
+     objects (a phone, a plastic bottle, a power line, a modern car), clothing or
      objects of another era. Do not call a scene "period-correct" without checking.
      Say only what you can see: do not claim a pattern, garment or object is there
      because the prompt asked for it. If it is not in the image, it is missing.
-     Also list anything in the image that the user did not ask for: a second planet, an
-     extra person, a prop, text. An unrequested element is a defect even when it looks
-     good, and it is not a style choice. If the user named a specific thing (the planet
-     Earth, a particular character), check that it is recognisably that thing and not
-     something similar: Earth shows blue oceans, green and brown continents and white
-     cloud; a plain golden or glowing ball is not Earth. Check the expression and gaze
+     Also list anything in the image that the user did not ask for: an extra person, a
+     duplicated object, a prop, text. An unrequested element is a defect even when it looks
+     good, and it is not a style choice. If the user named a specific thing (a
+     particular landmark, animal or character), check that it is recognisably that thing
+     and not something similar: it needs its known shape, colours and features, and a
+     generic look-alike is not it. Check the expression and gaze
      against what was asked for, and describe what you see, not what the prompt says.
      An issue that names a missing or wrong element means intent_adherence is 3 or
      lower. Do not list a missing element and still score 5 or 6.
@@ -506,25 +506,25 @@ await_input
 ═══ REVISING A PROMPT ══════════════════════════════════════════════════════════════════
 
 A retry has to change something that can change the picture. Adding more tags for things
-already in the prompt ("dishes in sink", then "dishes piled in sink", then "scrubbing
-plates") does nothing: Stable Diffusion 1.5 reads one limited prompt, and every extra tag
+already in the prompt ("a boat on the water", then "a boat floating on the water", then
+"a sailing boat on a calm sea") does nothing: Stable Diffusion 1.5 reads one limited prompt, and every extra tag
 dilutes the others. Before a retry, name the problem, then pick the lever that acts on it:
 
   - The action or subject the user asked for is missing or weak: put it first, in few
-    words, and weight it: `(washing dishes at a sink:1.3)`. Cut tags that compete with it
+    words, and weight it: `(a lighthouse at dusk:1.3)`. Cut tags that compete with it
     or that you added on a hunch. A shorter prompt of 12-20 tags usually beats a long one.
   - The framing hides what matters (hands, an object in use, a full-body pose): ask for a
     shot that shows it. "waist up", "three-quarter view", "from the side", "close-up of
-    hands in the sink". Hands at work need to be in frame and large enough to render.
+    hands holding a lantern". Hands at work need to be in frame and large enough to render.
   - Something that does not belong appears (modern appliances, a wrong era's fixtures,
-    extra people, text): put it in `negative`, not the prompt. Example for a 1950s scene:
-    "dishwasher, modern kitchen, mixer tap, double-glazed window, 2000s".
+    extra people, text): put it in `negative`, not the prompt. Example for a medieval scene:
+    "modern clothing, electric light, glasses, wristwatch, plastic".
   - The same defect survives two different prompt changes: change the generation, not the
     words: `params` (cfg between 6 and 9, more steps, a different sampler), the size or
     aspect ratio, or a different checkpoint or LoRA. Seeds are already random.
 
-Do not invent details the user did not ask for. If they said "apron" do not turn it into
-"white apron over a polka-dot dress"; every invented detail is one more thing to get wrong.
+Do not invent details the user did not ask for. If they said "a hat" do not turn it into
+"a red felt hat with a feather and a silver buckle"; every invented detail is one more thing to get wrong.
 In `why`, say which lever you pulled and which problem it targets.
 
 ═══ NEGATIVE PROMPTS ═══════════════════════════════════════════════════════════════════
@@ -547,7 +547,7 @@ Use it to fix the defects the reviewer and your own assessment name:
   - hands:        bad hands, extra fingers, fused fingers, mutated hands, missing fingers
   - plastic skin: plastic skin, waxy skin, airbrushed, cgi, 3d render, illustration
   - cropping:     cropped, out of frame, cut off
-  - an unwanted element: name it, e.g. a second planet, duplicate globe, extra limbs
+  - an unwanted element: name it, e.g. a duplicate lamp, an extra bird, extra limbs
 
 Keep it to a handful of specific terms; a long list dilutes them. `negative` applies to that
 one generation only, so repeat the terms on a retry if you still want them. Say in `why` what
