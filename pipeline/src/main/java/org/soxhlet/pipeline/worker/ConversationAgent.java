@@ -494,7 +494,7 @@ public class ConversationAgent implements Runnable {
                             ObjectNode toolResult = mgr.mapper.createObjectNode();
                             toolResult.put("role", "tool");
                             toolResult.put("tool_call_id", toolCallId);
-                            toolResult.put("content", blocked.get());
+                            toolResult.put("content", blocked.get() + REFUSED_DRAFT_NOTE);
                             conversation.add(toolResult);
                             continue;
                         }
@@ -507,7 +507,7 @@ public class ConversationAgent implements Runnable {
                             stopReason = "the last " + ApproachGuard.WORDING_ONLY_LIMIT
                                     + " attempts only reworded the prompt and the image still fell short";
                             log.info("Approach blocked [" + conversationId.substring(0, 8) + "]: " + same.get());
-                            conversation.add(toolResultMessage(toolCallId, same.get()));
+                            conversation.add(toolResultMessage(toolCallId, same.get() + REFUSED_DRAFT_NOTE));
                             continue;
                         }
                     }
@@ -522,7 +522,7 @@ public class ConversationAgent implements Runnable {
                                     a.path("prompt").asText(""), a.path("negative").asText(""));
                             if (limit.isPresent()) {
                                 log.info("Limits blocked [" + conversationId.substring(0, 8) + "]: " + limit.get());
-                                conversation.add(toolResultMessage(toolCallId, limit.get()));
+                                conversation.add(toolResultMessage(toolCallId, limit.get() + REFUSED_DRAFT_NOTE));
                                 continue;
                             }
                         } catch (Exception e) {
@@ -543,7 +543,7 @@ public class ConversationAgent implements Runnable {
                                         + "sampled " + seen + " times, each with a different random seed. A third sample "
                                         + "tells you little. If the image you assessed meets the intent, call accept "
                                         + "with its image_uuid. Otherwise change something: the prompt, the negative, the "
-                                        + "settings or the model."));
+                                        + "settings or the model." + REFUSED_DRAFT_NOTE));
                                 continue;
                             }
                         } catch (Exception e) {
@@ -1878,6 +1878,15 @@ public class ConversationAgent implements Runnable {
         }
         return "";
     }
+
+    /**
+     * Added to every refusal of a submission. A refused draft is never run and the user never sees it, but the
+     * agent went on to describe its next change relative to that draft ("reduced the weight from 1.3 to 1.2")
+     * when no attempt ever had 1.3. The user reads the note, so it must compare with what they saw.
+     */
+    private static final String REFUSED_DRAFT_NOTE = " This submission was refused: it was not run and the user "
+            + "never saw it. When you submit again, describe what changed from the last attempt that actually ran "
+            + "(the image the user saw), never from this refused draft.";
 
     /** A JSON array given as an array or as text holding one (and an empty string as an empty array), else null. */
     private JsonNode listArg(JsonNode v) {
