@@ -297,6 +297,20 @@ public class ConversationAgent implements Runnable {
             JsonNode choice  = response.path("choices").path(0);
             JsonNode message = choice.path("message");
 
+            // A tool call written out as text is turned into a real one, so it is carried out.
+            if (!message.path("tool_calls").isArray() || message.path("tool_calls").isEmpty()) {
+                java.util.Optional<ArrayNode> written =
+                        ToolCallText.extract(message.path("content").asText(""), mgr.mapper);
+                if (written.isPresent()) {
+                    ObjectNode fixed = ((ObjectNode) message).deepCopy();
+                    fixed.putNull("content");
+                    fixed.set("tool_calls", written.get());
+                    message = fixed;
+                    log.info("Model wrote a tool call as text; carried out as a tool call ["
+                            + conversationId.substring(0, 8) + "]");
+                }
+            }
+
             conversation.add((ObjectNode) message.deepCopy());
 
             // Check for tool calls by presence in the message, not finish_reason  - 
@@ -421,6 +435,26 @@ public class ConversationAgent implements Runnable {
                     // Retries continue while they make progress and stop when they do not.
                     if ("submit_generation".equals(toolName)) {
                         java.util.Optional<String> blocked = RetryGuard.evaluate(loadAttempts());
+                        if (blocked.isPresent() && blocked.get().startsWith("[NO PROGRESS]")) {
+                            // A stall stops more of the same, not a different kind of change.
+                            try {
+                                List<ApproachGuard.Use> earlier = earlierUses();
+                                ApproachGuard.Use proposed = proposedUse(mgr.mapper.readTree(argsJson));
+                                if (ApproachGuard.triesNewKind(earlier, proposed)) {
+                                    log.info("Stall block lifted [" + conversationId.substring(0, 8)
+                                            + "]: the submission changes a kind not yet tried");
+                                    blocked = java.util.Optional.empty();
+                                } else {
+                                    List<String> untried = ApproachGuard.untried(earlier);
+                                    if (!untried.isEmpty())
+                                        blocked = java.util.Optional.of(blocked.get()
+                                                + " A submission that changes something of a kind not yet tried in this "
+                                                + "request is still allowed: " + String.join("; ", untried) + ".");
+                                }
+                            } catch (Exception e) {
+                                log.warning("Could not check for a new kind of change: " + e);
+                            }
+                        }
                         if (blocked.isPresent()) {
                             noteStopReason(blocked.get());
                             log.info("Retry blocked [" + conversationId.substring(0, 8) + "]: " + blocked.get());

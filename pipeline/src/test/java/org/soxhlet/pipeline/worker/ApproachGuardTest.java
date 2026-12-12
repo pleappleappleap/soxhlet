@@ -90,4 +90,13 @@ class ApproachGuardTest {
         assertThat(ApproachGuard.wordingOnly(Set.of(Kind.WORDING))).isTrue();
         assertThat(ApproachGuard.wordingOnly(Set.of(Kind.WORDING, Kind.NEGATIVE))).isFalse();
     }
+
+    @Test
+    void aNewKindOfChangeIsRecognisedAndARepeatedOneIsNot() {
+        List<Use> attempts = List.of(use("a boat"), use("a boat, (calm:1.2)"), use("a boat, (calm:1.2), x"));
+        assertThat(ApproachGuard.triesNewKind(attempts, use("a boat, (calm:1.2), x", "n", "{}", "a.json"))).isTrue();  // negative
+        assertThat(ApproachGuard.triesNewKind(attempts, use("a boat, (calm:1.2), x, (y:1.2)"))).isFalse();            // emphasis again
+        assertThat(ApproachGuard.untried(attempts)).anyMatch(d -> d.startsWith("negative"))
+                .noneMatch(d -> d.startsWith("emphasis"));
+    }
 }

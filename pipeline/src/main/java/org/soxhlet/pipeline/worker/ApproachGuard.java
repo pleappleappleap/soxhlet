@@ -90,6 +90,31 @@ final class ApproachGuard {
                 + "attempts so far.");
     }
 
+    /** The kinds of change (other than rewording) already used somewhere in this request's attempts. */
+    static Set<Kind> usedKinds(List<Use> attempts) {
+        Set<Kind> used = EnumSet.noneOf(Kind.class);
+        for (int i = 1; i < attempts.size(); i++) used.addAll(kinds(attempts.get(i - 1), attempts.get(i)));
+        used.remove(Kind.WORDING);
+        return used;
+    }
+
+    /** Descriptions of the kinds of change not yet tried in this request. */
+    static List<String> untried(List<Use> attempts) {
+        Set<Kind> used = usedKinds(attempts);
+        List<String> out = new ArrayList<>();
+        for (Kind k : Kind.values()) if (k != Kind.WORDING && !used.contains(k)) out.add(describe(k));
+        return out;
+    }
+
+    /** True when the proposal changes something of a kind this request has not tried yet. */
+    static boolean triesNewKind(List<Use> attempts, Use proposed) {
+        if (attempts.isEmpty()) return false;
+        Set<Kind> used = usedKinds(attempts);
+        for (Kind k : kinds(attempts.get(attempts.size() - 1), proposed))
+            if (k != Kind.WORDING && !used.contains(k)) return true;
+        return false;
+    }
+
     static String describe(Kind k) {
         return switch (k) {
             case WORDING -> "wording";
