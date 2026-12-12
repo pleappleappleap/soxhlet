@@ -29,6 +29,9 @@ import java.util.logging.Logger;
 @Component
 public class Scorer {
 
+    /** About half a minute of retries (a poll every two seconds): long enough for a sidecar restart. */
+    private static final int MAX_SCORING_ATTEMPTS = 15;
+
     private static final Logger log = Logger.getLogger(Scorer.class.getName());
 
     @Value("${scoring.clip-threshold:0.25}")
@@ -76,19 +79,41 @@ public class Scorer {
 
     @Scheduled(fixedDelay = 2000)
     public void pollAndProcess() {
+        // Images that have failed before go last, so one bad image cannot hold up the rest.
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT image_uuid, payload FROM pending_scorings LIMIT 1",
+                "SELECT image_uuid, payload, attempts FROM pending_scorings ORDER BY attempts, created_at LIMIT 1",
                 Map.of());
         if (rows.isEmpty()) return;
         Map<String, Object> row = rows.get(0);
         String imageUuid   = row.get("image_uuid").toString();
         String payloadJson = row.get("payload").toString();
+        int attempts = ((Number) row.get("attempts")).intValue() + 1;
         try {
             JsonNode msg = mapper.readTree(payloadJson);
             scoreImage(imageUuid, msg);
         } catch (Exception e) {
-            log.warning("Scoring failed for " + imageUuid + ": " + e.getMessage());
+            String reason = e.getClass().getSimpleName() + ": " + e.getMessage();
+            if (attempts >= MAX_SCORING_ATTEMPTS) {
+                log.severe("Scoring failed for " + imageUuid + " " + attempts + " times, giving up: " + reason);
+                recordScoringFailure(imageUuid, reason);
+            } else {
+                log.warning("Scoring failed for " + imageUuid + " (attempt " + attempts + " of "
+                        + MAX_SCORING_ATTEMPTS + "): " + reason);
+                jdbc.update("UPDATE pending_scorings SET attempts = :n WHERE image_uuid = :id",
+                        Map.of("n", attempts, "id", UUID.fromString(imageUuid)));
+            }
         }
+    }
+
+    /** Scoring will not happen: say so on the image, so nobody mistakes it for a scored one, and stop retrying. */
+    private void recordScoringFailure(String imageUuid, String reason) {
+        requiresNew.execute(status -> {
+            jdbc.update("UPDATE images SET verdict = 'scoring_failed', rejection_reason = :r WHERE image_uuid = :id",
+                    Map.of("r", reason.length() > 500 ? reason.substring(0, 500) : reason,
+                            "id", UUID.fromString(imageUuid)));
+            jdbc.update("DELETE FROM pending_scorings WHERE image_uuid = :id", Map.of("id", UUID.fromString(imageUuid)));
+            return null;
+        });
     }
 
     // -- Core scoring logic -----------------------------------------------------

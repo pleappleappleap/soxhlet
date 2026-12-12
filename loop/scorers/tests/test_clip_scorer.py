@@ -118,3 +118,72 @@ def test_embed_text_embedding_is_normalized(clip_client):
     embedding = resp.json()["embedding"]
     norm = sum(x * x for x in embedding) ** 0.5
     assert norm == pytest.approx(1.0, abs=1e-4)
+
+
+def test_score_fails_loudly_on_a_non_finite_similarity(clip_client):
+    nan_feat = torch.full((1, 512), float("nan"))
+    with (
+        patch("clip_scorer.Image"),
+        patch("clip_scorer.preprocess") as mock_pre,
+        patch("clip_scorer.model") as mock_model,
+        patch("clip_scorer.tokenizer") as mock_tok,
+    ):
+        mock_pre.return_value.unsqueeze.return_value.to.return_value = nan_feat
+        mock_model.encode_image.return_value = nan_feat
+        mock_model.encode_text.return_value = nan_feat
+        mock_tok.return_value = torch.zeros(1, 77, dtype=torch.long)
+
+        resp = clip_client.post("/score", json={"image_uuid": "u", "image_path": "/tmp/x.png", "prompt": "a cat"})
+
+    assert resp.status_code == 500
+    assert "non-finite" in resp.json()["detail"]
+
+
+def test_score_flags_a_prompt_that_fills_the_context(clip_client):
+    feat = _unit_feat()
+    full = torch.ones(1, 77, dtype=torch.long)
+    with (
+        patch("clip_scorer.Image"),
+        patch("clip_scorer.preprocess") as mock_pre,
+        patch("clip_scorer.model") as mock_model,
+        patch("clip_scorer.tokenizer") as mock_tok,
+    ):
+        mock_pre.return_value.unsqueeze.return_value.to.return_value = feat
+        mock_model.encode_image.return_value = feat
+        mock_model.encode_text.return_value = feat
+        mock_tok.return_value = full
+
+        resp = clip_client.post("/score", json={"image_uuid": "u", "image_path": "/tmp/x.png", "prompt": "long"})
+
+    assert resp.status_code == 200
+    assert resp.json()["prompt_truncated"] is True
+
+
+def test_compare_returns_one_similarity_per_text(clip_client):
+    import clip_scorer
+
+    clip_scorer._phrase_cache.clear()
+    feat = _unit_feat()
+    with (
+        patch("clip_scorer.Image"),
+        patch("clip_scorer.preprocess") as mock_pre,
+        patch("clip_scorer.model") as mock_model,
+        patch("clip_scorer.tokenizer") as mock_tok,
+    ):
+        mock_pre.return_value.unsqueeze.return_value.to.return_value = feat
+        mock_model.encode_image.return_value = feat
+        mock_model.encode_text.return_value = feat.repeat(4, 1)   # four templates per phrase
+        mock_tok.return_value = torch.zeros(4, 77, dtype=torch.long)
+
+        resp = clip_client.post("/compare", json={"image_path": "/tmp/x.png", "texts": ["space", "a kitchen", "a pool"]})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["similarities"]) == 3
+    assert all(abs(v - 1.0) < 1e-4 for v in data["similarities"])
+    assert data["truncated"] == [False, False, False]
+
+
+def test_compare_rejects_an_empty_list(clip_client):
+    resp = clip_client.post("/compare", json={"image_path": "/tmp/x.png", "texts": []})
+    assert resp.status_code == 422

@@ -2182,6 +2182,10 @@ public class ConversationAgent implements Runnable {
                         Thread.sleep(250);
                         continue;
                     }
+                    if ("scoring_failed".equals(row.get("verdict")))
+                        return "[SCORING FAILED] The image " + imageUuid + " was rendered but could not be scored: "
+                                + row.get("rejection_reason") + ". Call check_system_status(). Do not treat this "
+                                + "image as scored.";
                     boolean reviewPending = mgr.criticEnabled && "candidate".equals(row.get("verdict")) && row.get("critic") == null
                             && row.get("critic_error") == null;
                     double ageS = row.get("age_s") == null ? 0 : ((Number) row.get("age_s")).doubleValue();
