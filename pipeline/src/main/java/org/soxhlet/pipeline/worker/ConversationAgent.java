@@ -1428,7 +1428,10 @@ public class ConversationAgent implements Runnable {
         try {
             JsonNode args = mgr.mapper.readTree(argsJson);
             String workflowName = args.path("workflow").asText("").strip();
-            JsonNode graphOps   = args.path("graph_ops");
+            JsonNode graphOps   = listArg(args.path("graph_ops"));   // a list sent as JSON text is read as a list
+            if (graphOps == null)
+                return "[BAD GRAPH_OPS] `graph_ops` must be a JSON array of op objects. Got: "
+                        + abbreviate(args.path("graph_ops").toString(), 200);
 
             if (workflowName.isEmpty()) return "Error: workflow name is required";
             Path wfPath = mgr.workflowsDir.resolve(workflowName);
