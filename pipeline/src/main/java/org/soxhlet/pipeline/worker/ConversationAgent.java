@@ -353,6 +353,9 @@ public class ConversationAgent implements Runnable {
                     String toolCallId = toolCall.path("id").asText();
                     String toolName   = toolCall.path("function").path("name").asText();
                     String argsJson   = toolCall.path("function").path("arguments").asText("{}");
+                    // The workflow's state (model, settings, LoRAs, checkpoint) carries over: a submission only
+                    // says what it changes. Done here, before the guards, so they and the note see the real thing.
+                    if ("submit_generation".equals(toolName)) argsJson = inheritedArgs(argsJson);
 
                     // Finishing a turn is a tool call: accept, give_up, await_input or escalate.
                     if ("await_input".equals(toolName) || "accept".equals(toolName)
@@ -711,11 +714,11 @@ public class ConversationAgent implements Runnable {
                     "prompt",    "Comma-separated tag prompt",
                     "negative",  "The negative prompt for THIS generation, comma-separated: what you do NOT want to see. It replaces the last attempt's, so a term you leave out is removed. Never put 'not X' in the positive prompt",
                     "why",       "One or two sentences for the user: for a retry, which problems from your assessment this change addresses and what you changed (required for retries)",
-                    "workflow",  "(optional) workflow filename from get_available_models",
-                    "model",     "(optional) sd15 | flux | auto",
-                    "params",    "(optional) KSampler/EmptyLatentImage overrides object",
-                    "loras",     "(optional) array of {name, strength_model, strength_clip}",
-                    "graph_ops", "(optional) array of graph op objects"
+                    "workflow",  "(optional) workflow filename from get_available_models. Kept from your last submission if omitted",
+                    "model",     "(optional) sd15 | flux | auto. Kept if omitted",
+                    "params",    "(optional) settings (cfg, steps, sampler, scheduler, width, height...). Only the ones you give change; the rest stay as they were",
+                    "loras",     "(optional) array of {name, strength_model, strength_clip}. Replaces the earlier list; [] clears it; kept if omitted",
+                    "graph_ops", "(optional) array of graph op objects, e.g. a set_input on ckpt_name to choose the checkpoint. The checkpoint you chose stays until you set another"
                 ),
                 List.of("prompt")));
 
@@ -1939,6 +1942,7 @@ public class ConversationAgent implements Runnable {
             Map<String, String> state = queueNewGeneration(synth);
             if (state == null) return "Error: failed to queue generation. Call check_system_status() to investigate.";
 
+            saveGenerationState(args);
             String imageUuid = state.get("image_uuid");
             String changed = changeFromLast(args);
             return mgr.mapper.createObjectNode()
@@ -1951,6 +1955,49 @@ public class ConversationAgent implements Runnable {
                     .toString();
         } catch (Exception e) {
             return "Error: " + e.getMessage();
+        }
+    }
+
+    // -- The workflow's state, carried from one submission to the next ------------
+
+    private ObjectNode loadGenerationState() {
+        try {
+            List<String> rows = mgr.jdbc.queryForList(
+                    "SELECT state::text FROM generation_state WHERE conversation_id = :c",
+                    Map.of("c", UUID.fromString(conversationId)), String.class);
+            if (rows.isEmpty()) return null;
+            JsonNode n = mgr.mapper.readTree(rows.get(0));
+            return n.isObject() ? (ObjectNode) n : null;
+        } catch (Exception e) {
+            log.severe("Could not read the workflow state of " + conversationId + ": " + e);
+            return null;
+        }
+    }
+
+    /** The submission with what it left out filled in from the last one. Unchanged if there is nothing to add. */
+    private String inheritedArgs(String argsJson) {
+        try {
+            JsonNode a = mgr.mapper.readTree(argsJson);
+            if (!a.isObject()) return argsJson;
+            ObjectNode state = loadGenerationState();
+            if (state == null) return argsJson;
+            return GenerationState.inherit((ObjectNode) a, state, mgr.mapper).toString();
+        } catch (Exception e) {
+            log.severe("Could not carry the workflow state into the submission: " + e);
+            return argsJson;
+        }
+    }
+
+    private void saveGenerationState(JsonNode args) {
+        try {
+            if (!args.isObject()) return;
+            ObjectNode state = GenerationState.stateOf((ObjectNode) args, mgr.mapper);
+            mgr.jdbc.update("INSERT INTO generation_state (conversation_id, state) VALUES (:c, :s) "
+                            + "ON CONFLICT (conversation_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()",
+                    new MapSqlParameterSource().addValue("c", UUID.fromString(conversationId))
+                            .addValue("s", pgJson(state.toString())));
+        } catch (Exception e) {
+            log.severe("Could not save the workflow state of " + conversationId + ": " + e);
         }
     }
 
