@@ -44,6 +44,11 @@ public class Critic {
             scale, cropping, text or symbols that make no sense, anything a careful viewer would notice. Say where
             in the image each defect is. Do not soften or balance your findings; do not praise.
 
+            Report only what you can plainly see. A part that is hidden, cropped or covered (for example feet inside
+            closed shoes, or hands out of frame) is not a defect, and you must not describe what you cannot make out.
+            Do not name an object or garment (sandals, a ring, a pattern) unless you can identify it clearly. If you
+            are unsure whether something is wrong, leave it out.
+
             Mark each defect "major" (a viewer would object: broken anatomy, fused or missing fingers, a duplicated
             or intrusive element, a clear artifact) or "minor" (a flaw only a careful look reveals).
 
@@ -61,7 +66,9 @@ public class Critic {
             An earlier version of this image had these major defects:
             %s
             In "defects", list everything wrong with THIS image, including any of those that are still there.
-            In "previous", say for each of them whether it is "present" or "fixed" in this image:
+            In "previous", say for each of them whether it is "present" or "fixed" in this image. Those descriptions may
+            be mistaken: say "present" only if you can plainly see that exact problem now; if the thing described is not in
+            this image, say "fixed":
             "previous": [{"text": "...", "status": "present"|"fixed"}].""";
 
     private final NamedParameterJdbcTemplate jdbc;

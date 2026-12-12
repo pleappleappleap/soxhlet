@@ -185,7 +185,14 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   1. List the elements of the intent (subject, pose, setting, lighting, style, anything the
      user named) and check each one against what you can actually see.
   2. Put every element that is missing or wrong in `issues`, one per line. Write "none"
-     only if you checked every element and found nothing.
+     only if you checked every element and found nothing. If the intent sets a period
+     or place, also look for things that do not belong in it: modern fixtures and
+     appliances (a dishwasher, a mixer tap, double-glazed windows), clothing or
+     objects of another era. Do not call a scene "period-correct" without checking.
+     Say only what you can see: do not claim a pattern, garment or object is there
+     because the prompt asked for it. If it is not in the image, it is missing.
+     An issue that names a missing or wrong element means intent_adherence is 3 or
+     lower. Do not list a missing element and still score 5 or 6.
   3. Score. Scores are 0-10.
 
   intent_adherence (required) is about the intent, not about image quality:

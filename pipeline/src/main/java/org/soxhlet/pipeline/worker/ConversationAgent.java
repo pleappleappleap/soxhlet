@@ -303,6 +303,11 @@ public class ConversationAgent implements Runnable {
                                 if (decArgs.has("image_uuid")) decision.set("image_uuid", decArgs.get("image_uuid"));
                                 if (decArgs.has("reasoning"))  decision.set("reasoning",  decArgs.get("reasoning"));
                                 decision.put("confidence", 0.8);
+                                String refused = acceptRefusal(decision);
+                                if (refused != null) {
+                                    conversation.add(toolResultMessage(toolCallId, refused));
+                                    continue;
+                                }
                                 return decision;
                             }
                         } catch (Exception ignored) {}
@@ -475,6 +480,11 @@ public class ConversationAgent implements Runnable {
                                     + VALID_DECISIONS + ". To generate an image, call the submit_generation tool "
                                     + "(then wait_for_result); do not name it as a decision. "
                                     + "Call a tool, or reply with one valid decision."));
+                    continue;
+                }
+                String refused = lastChance ? null : acceptRefusal(parsed);
+                if (refused != null) {
+                    conversation.add(mgr.mapper.createObjectNode().put("role", "user").put("content", refused));
                     continue;
                 }
                 log.info("Decision [" + conversationId.substring(0, 8) + "]: "
@@ -796,6 +806,56 @@ public class ConversationAgent implements Runnable {
                     + "`negative` cannot be applied. Submit again without it, or choose a workflow that has one.";
         } catch (Exception e) {
             return "Error: could not read the workflow to check for a negative prompt node: " + e.getMessage();
+        }
+    }
+
+    private ObjectNode toolResultMessage(String toolCallId, String content) {
+        ObjectNode m = mgr.mapper.createObjectNode();
+        m.put("role", "tool");
+        m.put("tool_call_id", toolCallId);
+        m.put("content", content);
+        return m;
+    }
+
+    /** Lowest intent_adherence at which the agent may accept an image on its own. */
+    private static final double ACCEPT_INTENT_MIN = 7.0;
+
+    /**
+     * Refuses an accept that contradicts the agent's own recorded assessment: an image it scored as
+     * missing the request cannot be presented as the answer. Once the user has written since the
+     * image appeared, the choice is theirs and the accept goes through. Null means allowed.
+     */
+    private String acceptRefusal(JsonNode decision) {
+        if (!"accept".equals(decision.path("decision").asText(""))) return null;
+        String imageUuid = decision.path("image_uuid").asText("");
+        try {
+            UUID id = UUID.fromString(imageUuid);
+            List<Map<String, Object>> rows = mgr.jdbc.queryForList(
+                    "SELECT agent_scores->>'intent_adherence' AS ia, agent_issues, created_at FROM images " +
+                    "WHERE image_uuid = :id", Map.of("id", id));
+            if (rows.isEmpty() || rows.get(0).get("ia") == null) return null;   // the assess-first rule covers this
+            double ia = Double.parseDouble(rows.get(0).get("ia").toString());
+            if (ia >= ACCEPT_INTENT_MIN) return null;
+            Integer userSince = mgr.jdbc.queryForObject(
+                    "SELECT count(*) FROM chat_messages WHERE conversation_id = :c AND role = 'user' " +
+                    "AND created_at > :t",
+                    Map.of("c", UUID.fromString(conversationId), "t", rows.get(0).get("created_at")), Integer.class);
+            if (userSince != null && userSince > 0) return null;
+            java.util.LinkedHashSet<String> issues = new java.util.LinkedHashSet<>();
+            if (rows.get(0).get("agent_issues") instanceof java.sql.Array arr)
+                for (Object o : (Object[]) arr.getArray()) addProblem(issues, String.valueOf(o));
+            StringBuilder msg = new StringBuilder("[ACCEPT REFUSED] You scored this image's intent_adherence ")
+                    .append(ia).append(" (accepting needs at least ").append((int) ACCEPT_INTENT_MIN)
+                    .append(") and recorded these problems against it:");
+            issues.stream().limit(6).forEach(i -> msg.append("\n- ").append(i));
+            msg.append("\nYou cannot present it as meeting the request. Either call submit_generation to fix "
+                    + "them, or, if further retries are not making progress, reply with await_input: tell the user "
+                    + "plainly what is wrong with the best attempt and ask whether they want to keep it. "
+                    + "Do not describe the image as better than your own assessment says.");
+            return msg.toString();
+        } catch (Exception e) {
+            log.warning("Could not check the accept against the assessment: " + e.getMessage());
+            return null;
         }
     }
 
