@@ -546,6 +546,7 @@ public class ConversationAgent implements Runnable {
                     String stall = parsed.path("message").asText("");
                     log.warning("Model stalled with await_input but no question ("
                             + stall.substring(0, Math.min(80, stall.length())) + ") - forcing tool call");
+                    if (!stall.isBlank()) announce(stall);   // what the agent said is not thrown away
                     forceToolUse = true;
                     conversation.add(mgr.mapper.createObjectNode()
                             .put("role", "user")
@@ -582,6 +583,7 @@ public class ConversationAgent implements Runnable {
                 // Inject a nudge and force tool_choice:required on the next call.
                 if (!lastChance) {
                     log.warning("LLM narrated instead of acting (" + raw.substring(0, Math.min(60, raw.length())) + "...) - forcing tool call");
+                    announce(raw);   // what the agent said is not thrown away
                     forceToolUse = true;
                     conversation.add(mgr.mapper.createObjectNode()
                             .put("role", "user")
