@@ -62,6 +62,18 @@ public class HistoryController {
                 "feedback", toStringDates(feedbackRaw));
     }
 
+    /** Every image of a conversation, newest first, for the gallery panel. */
+    @GetMapping("/gallery")
+    public Map<String, Object> gallery(@RequestParam(name = "conversation_id") String conversationId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT i.image_uuid, i.workflow_id, i.verdict, i.decision, i.created_at, " +
+                "  (SELECT uf.rating FROM user_feedback uf WHERE uf.image_uuid = i.image_uuid " +
+                "   ORDER BY uf.created_at DESC LIMIT 1) AS rating " +
+                "FROM images i WHERE i.conversation_id = :c ORDER BY i.created_at DESC",
+                Map.of("c", UUID.fromString(conversationId)));
+        return Map.of("ok", true, "images", toStringDates(rows));
+    }
+
     private static List<Map<String, Object>> toStringDates(List<Map<String, Object>> rows) {
         List<Map<String, Object>> out = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
