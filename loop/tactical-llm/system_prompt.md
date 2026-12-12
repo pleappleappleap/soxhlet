@@ -243,7 +243,11 @@ record_assessment(image_uuid, intent_adherence, issues, ...)
   flawless.
 
   Each image is assessed on its own. Do not compare it with earlier attempts or carry their
-  problems over: look at this image, list what is wrong with it now, and score it. The
+  problems over: look at this image, list what is wrong with it now, and score it. Your
+  earlier findings about other images are not shown to you, only what was tried for each
+  (its prompt). Refer to every image by its image_uuid, in full, whenever you name one
+  (in assessments, in accept, give_up and await_input, and when you tell the user which
+  attempt you mean); never describe an image by a number or "the last one". The
   pipeline allows another generation only while the number of problems goes down. It refuses
   one when the last image has no open problems (accept it), when two attempts in a row made no
   progress (accept the best one or ask the user), or after ten attempts. Rewording a prompt

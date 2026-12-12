@@ -173,7 +173,10 @@ public class ConversationAgent implements Runnable {
                 try {
                     UUID.fromString(shownImage);   // goes into markdown: must be a plain UUID
                     message = message + "\n\n[![](/image/" + shownImage + ")](/image/" + shownImage + ")"
+                            + "\n\n`" + shownImage + "`"
                             + remainingDefects(shownImage);
+                    if ("await_input".equals(action) || "give_up".equals(action))
+                        message = message + progressionSection(shownImage);
                 } catch (IllegalArgumentException e) {
                     log.warning("Decision carried a malformed image_uuid '" + shownImage + "'; not shown");
                 }
@@ -450,6 +453,10 @@ public class ConversationAgent implements Runnable {
                     toolResult.put("content",      result);
                     conversation.add(toolResult);
                     if ("submit_generation".equals(toolName)) stripImages(conversation);
+                    if ("wait_for_result".equals(toolName) && result.startsWith(ContextIsolation.SCORING)) {
+                        String arrived = ContextIsolation.uuidOf(result);
+                        if (arrived != null) ContextIsolation.dropEarlier(conversation, arrived, mgr.mapper);
+                    }
                     if (pendingImageMessage != null) {
                         announce("Looking at the image…");
                         stripImages(conversation);
@@ -783,7 +790,7 @@ public class ConversationAgent implements Runnable {
     /** Tell the user what the agent is doing, as an ordinary agent message kept in the history. */
     private void announce(String text) {
         mgr.chatBroadcast.sendAgentMessage(conversationId, text);
-        saveChatMessage(workflowState != null ? workflowState.get("workflow_id") : null, "assistant", text);
+        saveChatMessage(workflowState != null ? workflowState.get("workflow_id") : null, "assistant", text, "note");
     }
 
     private static final java.util.regex.Pattern CKPT_NAME =
@@ -836,6 +843,34 @@ public class ConversationAgent implements Runnable {
         m.put("tool_call_id", toolCallId);
         m.put("content", content);
         return m;
+    }
+
+    /** How this request's attempts went, curated, for a question to the user. Empty when there is one attempt. */
+    private String progressionSection(String presentedUuid) {
+        try {
+            List<Map<String, Object>> rows = mgr.jdbc.queryForList(
+                    "SELECT image_uuid, prompt, negative_prompt, workflow_params::text AS params, " +
+                    "       agent_scores->>'intent_adherence' AS ia, agent_issues, critic::text AS critic " +
+                    "FROM images WHERE conversation_id = :c AND created_at > COALESCE(" +
+                    "  (SELECT max(created_at) FROM chat_messages WHERE conversation_id = :c " +
+                    "     AND role = 'user' AND content NOT LIKE '[SCORING RESULT]%'), '-infinity') " +
+                    "ORDER BY created_at",
+                    Map.of("c", UUID.fromString(conversationId)));
+            List<Progression.Row> out = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                List<String> problems = openIssues((java.sql.Array) r.get("agent_issues"));
+                if (r.get("critic") != null)
+                    for (JsonNode d : mgr.mapper.readTree(r.get("critic").toString()).path("defects"))
+                        if ("major".equals(d.path("severity").asText())) problems.add(d.path("text").asText());
+                Double intent = r.get("ia") == null ? null : Double.valueOf(r.get("ia").toString());
+                out.add(new Progression.Row(r.get("image_uuid").toString(), (String) r.get("prompt"),
+                        (String) r.get("negative_prompt"), (String) r.get("params"), intent, problems));
+            }
+            return Progression.render(out, presentedUuid);
+        } catch (Exception e) {
+            log.warning("Could not build the progression: " + e);
+            return "\n\n(The progression of attempts could not be built: " + e.getMessage() + ")";
+        }
     }
 
     /** Lowest intent_adherence at which the agent may accept an image on its own. */
@@ -1852,7 +1887,7 @@ public class ConversationAgent implements Runnable {
 
             // Save scoring result to chat history
             String workflowId = workflowState != null ? workflowState.get("workflow_id") : null;
-            saveChatMessage(workflowId, "user", sb.toString());
+            saveChatMessage(workflowId, "user", sb.toString(), "scoring");
 
             return sb.toString();
         } catch (Exception e) {
@@ -1875,16 +1910,20 @@ public class ConversationAgent implements Runnable {
 
         if (convId != null) {
             List<Map<String, Object>> rows = mgr.jdbc.queryForList(
-                    "SELECT role, content FROM (" +
-                    "  SELECT role, content, created_at FROM chat_messages " +
+                    "SELECT role, content, kind FROM (" +
+                    "  SELECT role, content, kind, created_at FROM chat_messages " +
                     "  WHERE conversation_id = :convId " +
                     "  ORDER BY created_at DESC LIMIT 60" +
                     ") sub ORDER BY created_at ASC",
                     Map.of("convId", UUID.fromString(convId)));
             for (Map<String, Object> row : rows) {
+                String kind = (String) row.get("kind");
+                if ("note".equals(kind)) continue;   // progress notes are for the user, not for the next judgement
+                String content = (String) row.get("content");
+                if ("scoring".equals(kind)) content = ContextIsolation.compactScoringResult(content);
                 messages.add(mgr.mapper.createObjectNode()
                         .put("role",    (String) row.get("role"))
-                        .put("content", (String) row.get("content")));
+                        .put("content", content));
             }
         }
 
@@ -2011,23 +2050,22 @@ public class ConversationAgent implements Runnable {
     // -- Chat message persistence -----------------------------------------------
 
     void saveChatMessage(String workflowId, String role, String content) {
+        saveChatMessage(workflowId, role, content, null);
+    }
+
+    /** kind: null for an ordinary message, "note" for a progress note, "scoring" for a scoring result. */
+    void saveChatMessage(String workflowId, String role, String content, String kind) {
         if (content == null || content.isBlank()) return;
         try {
-            if (workflowId != null) {
-                mgr.jdbc.update(
-                        "INSERT INTO chat_messages (conversation_id, workflow_id, role, content) " +
-                        "VALUES (:convId, :wfId, :role, :content)",
-                        new MapSqlParameterSource()
-                                .addValue("convId",   UUID.fromString(conversationId))
-                                .addValue("wfId",     UUID.fromString(workflowId))
-                                .addValue("role",     role)
-                                .addValue("content",  content));
-            } else {
-                mgr.jdbc.update(
-                        "INSERT INTO chat_messages (conversation_id, role, content) " +
-                        "VALUES (:convId, :role, :content)",
-                        Map.of("convId", UUID.fromString(conversationId), "role", role, "content", content));
-            }
+            mgr.jdbc.update(
+                    "INSERT INTO chat_messages (conversation_id, workflow_id, role, content, kind) " +
+                    "VALUES (:convId, :wfId, :role, :content, :kind)",
+                    new MapSqlParameterSource()
+                            .addValue("convId",   UUID.fromString(conversationId))
+                            .addValue("wfId",     workflowId != null ? UUID.fromString(workflowId) : null)
+                            .addValue("role",     role)
+                            .addValue("content",  content)
+                            .addValue("kind",     kind));
         } catch (Exception e) {
             log.warning("saveChatMessage failed: " + e.getMessage());
         }
