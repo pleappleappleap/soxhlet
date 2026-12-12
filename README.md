@@ -19,7 +19,7 @@ The system has two mutually exclusive modes plus shared middleware:
 | Component | Contents | Lifecycle |
 |-----------|----------|-----------|
 | **Middleware** | Artemis, PostgreSQL, SearXNG (all in K3s) | Always on; persists across mode switches |
-| **Loop** | ComfyUI, CLIP and VLM scorers, tactical LLM, pipeline | `soxhlet.sh start` |
+| **Loop** | ComfyUI, CLIP scorer, tactical LLM, pipeline | `soxhlet.sh start` |
 | **Strategic** | Strategic LLM, pipeline | `soxhlet.sh start strategic` |
 
 Loop and Strategic share the Spring Boot pipeline but cannot run
@@ -67,7 +67,7 @@ Full step-by-step instructions are in **`INSTALL.md`**. The summary:
    FastAPI, transformers), ComfyUI, and tactical-llm (ruff, pyright, pytest),
    `make prereqs-python` creates them. An optional vLLM venv (`make prereqs-vllm`) is for
    NVFP4 serving on NVIDIA Blackwell.
-4. **Models**: `make models` downloads the VLM, the tactical and strategic LLMs, and
+4. **Models**: `make models` downloads the tactical and strategic LLMs, and
    the SD 1.5 checkpoint, using the choices in `config.yaml`. Other generation
    checkpoints (SDXL, Flux) are placed in ComfyUI manually.
 5. **Middleware**: `make middleware-apply` applies the K3s manifests. `soxhlet.sh`
@@ -116,11 +116,10 @@ gallery updates in real time as images are generated and scored.
 |-----------|----------|------|
 | `pipeline` | Java / Spring Boot | REST + WebSocket UI backend; drives ComfyUI; calls the scorer sidecars; hosts the per-conversation LLM agents |
 | `clip_scorer.py` | Python / FastAPI | CLIP semantic similarity and image embeddings; `/score` + `/embed_text` |
-| `vlm_scorer.py` | Python / FastAPI | Vision-language holistic image evaluation; `/score` + `/analyze` |
-| tactical LLM server | mlx_lm (macOS), llama.cpp or vLLM (Linux) | Backs the conversation agent; port 12001 |
+| tactical LLM server | mlx_vlm (macOS), llama.cpp or vLLM (Linux) | Backs the conversation agent, which looks at each image itself; port 12001 |
 | strategic LLM server | mlx_lm (macOS), llama.cpp or vLLM (Linux) | Strategic mode; port 12005 |
 
-The models behind the VLM and the two LLMs are chosen in `config.yaml`.
+The models behind the two LLMs are chosen in `config.yaml`.
 
 ---
 
@@ -146,7 +145,6 @@ The models behind the VLM and the two LLMs are chosen in `config.yaml`.
 |   +-- comfyui.sh          ComfyUI component manager
 |   +-- tactical_llm.sh     Tactical LLM server component manager
 |   +-- clip_scorer.sh      CLIP scorer component manager
-|   +-- vlm_scorer.sh       VLM scorer component manager
 |   +-- pipeline.sh         Java pipeline component manager
 |   +-- lib/component.sh    Shared start/stop/health helpers
 |   +-- tactical-llm/       System prompt for the conversation agent

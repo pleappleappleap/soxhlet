@@ -31,6 +31,7 @@ All addresses below use anycast routing.
                          "seed": "integer (optional; negative or absent = random)"},
     "EmptyLatentImage": {"width": "integer", "height": "integer"}
   },
+  "negative_prompt": "string (optional: terms appended to the workflow's base negative prompt; stored in images.negative_prompt)",
   "graph_ops": "array (optional: workflow graph patch operations)",
   "loras":     "array (optional: LoRA entries to inject)"
 }
@@ -99,17 +100,8 @@ its `wait_for_result` tool.
   "image_path":      "string",
   "scores": {
     "clip_score":           "float 0.0-1.0",
-    "vlm_scores": {
-      "photorealism":             "float 0-10",
-      "anatomical_coherence":     "float 0-10",
-      "interaction_plausibility": "float 0-10",
-      "lighting_consistency":     "float 0-10",
-      "prompt_adherence":         "float 0-10"
-    },
     "north_star_similarity": "float 0.0-1.0 (omitted if no active north star)"
-  },
-  "vlm_issues":  ["string"],
-  "vlm_recs":    ["string"]
+  }
 }
 ```
 
@@ -132,8 +124,8 @@ Original message body preserved. Artemis adds headers:
 
 ## Scorer HTTP API
 
-The two scorer sidecars are stateless HTTP services. They are called directly
-by the `Scorer` Java class (not via the broker), one after the other.
+The CLIP scorer is a stateless HTTP service. It is called directly by the
+`Scorer` Java class (not via the broker).
 
 ### CLIP scorer: `http://localhost:12002`
 
@@ -148,29 +140,10 @@ POST /embed_text
 -> { "embedding": "array[float]" }
 ```
 
-`image_path` may be a local path, a `file://` URI, or an `http(s)` URL.
+`image_path` is an `http(s)` URL (ComfyUI's `/view`) or a local path.
 Embeddings have one value per CLIP dimension (768 for the default ViT-L-14).
 The pipeline stores them as text in pgvector format, so the database does not
 depend on the dimension.
-
-### VLM scorer: `http://localhost:12004`
-
-```
-POST /score
-{ "image_uuid": "string", "image_path": "string", "prompt": "string",
-  "eval_prompt": "string (optional: replaces the default evaluation prompt)" }
--> { "image_uuid": "string", "photorealism": float, "anatomical_coherence": float,
-     "interaction_plausibility": float, "lighting_consistency": float,
-     "prompt_adherence": float, "issues": [...], "recommendations": [...] }
-
-POST /analyze
-{ "image_url": "string", "question": "string" }
--> { "answer": "string" }
-```
-
-`eval_prompt` is the most recent row in `session_vlm_prompts` for the
-conversation, if the agent has recorded one. The `/analyze` endpoint is called
-by `ConversationAgent` through its `analyze_image` tool.
 
 ---
 
@@ -220,6 +193,7 @@ conversation's agent. The server pushes these events, each tagged with its
 | `chunk` | `text` | Reply text from the agent |
 | `done` | | End of the agent's turn |
 | `progress` | `text` | Status text during long tool calls |
+| `agent_message` | `text`, `created_at` | A progress note from the agent (what it is doing and why). Stored in `chat_messages` like any other agent message, so it appears in the history with its timestamp |
 | `error` | `text` | The turn failed |
 | `conv_renamed` | `name` | The conversation was auto-titled |
 

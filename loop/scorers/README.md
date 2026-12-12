@@ -9,7 +9,6 @@ broker connection.
 | Component | Language | Role |
 |-----------|----------|------|
 | `clip_scorer.py` | Python (FastAPI) | CLIP semantic similarity and image embeddings; `/score` + `/embed_text` |
-| `vlm_scorer.py` | Python (FastAPI) | Vision-language holistic evaluation; `/score` + `/analyze` |
 
 `artifact_scorer.py` and its test file remain in this directory, but the
 pipeline no longer calls the artifact scorer and `loop.sh` does not start it.
@@ -29,7 +28,6 @@ venv/bin/pytest tests/ -v
 
 The `tests/` directory covers:
 - `test_clip_scorer.py`: CLIP scorer unit tests
-- `test_vlm_scorer.py`: VLM scorer unit tests
 - `test_artifact_scorer.py`: tests for the retired artifact scorer
 
 ### Full suite (lint + typecheck + Python tests)
@@ -56,8 +54,6 @@ The model choices are set in `config.yaml`; `make models` downloads them.
 
 ```
 models/
-+-- vlm/                  macOS: a safetensors snapshot, loaded by mlx-vlm
-|                         Linux: a GGUF file plus its mmproj file
 +-- tactical/             macOS: an MLX model directory, served by mlx_lm.server
 |                         Linux: a GGUF file served by llama-server, or (with
 |                                linux.server: vllm) an NVFP4 directory

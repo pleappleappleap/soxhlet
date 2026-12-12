@@ -112,7 +112,7 @@ downloads are large; see the disk note in section 1.
 | `make prereqs-system` | Python 3.11, yq, Java 21, HuggingFace CLI, K3s / Colima |
 | `make prereqs-python` | Root venv, scorers venv, ComfyUI venv, tactical-llm venv |
 | `make config-default` | Creates `config.yaml` from defaults |
-| `make models` | The VLM scorer, tactical LLM, and strategic LLM, plus the SD 1.5 checkpoint (and SDXL if `models.sdxl` has a source) and any LoRAs listed in `config.yaml`. It also still downloads an AI-artifact detector that the pipeline no longer uses. |
+| `make models` | The tactical LLM and strategic LLM, plus the SD 1.5 checkpoint (and SDXL if `models.sdxl` has a source) and any LoRAs listed in `config.yaml`. It also still downloads an AI-artifact detector that the pipeline no longer uses. |
 | `make comfyui-nodes` | ComfyUI custom nodes (inpaint and segment-anything) |
 | `make middleware-apply` | Applies K3s manifests for Artemis, PostgreSQL, and SearXNG |
 | `make build` | Ivy dependency resolution and `javac --release 21` |
@@ -228,7 +228,6 @@ tactical:
   model:
     server_url: http://localhost:12001/v1
   decisions:
-    accept_vlm_mean_min: 7.0   # accept thresholds reported to the agent
     accept_clip_min: 0.20
 
 strategic:
@@ -240,7 +239,7 @@ The `backend: auto` setting detects the platform at startup: macOS uses MPS;
 NVIDIA present, CUDA; AMD ROCm present, ROCm; otherwise CPU. Set
 `device_id` to an integer device index when multiple GPUs are present.
 
-The models behind the VLM, tactical LLM, and strategic LLM are also chosen in
+The models behind the tactical LLM and strategic LLM are also chosen in
 `config.yaml` (see the comments in `config.yaml.default`).
 
 ---
@@ -255,8 +254,7 @@ The models behind the VLM, tactical LLM, and strategic LLM are also chosen in
 dependency order, blocking until each is healthy:
 
 1. Middleware (Artemis on 12008, PostgreSQL on 12007, SearXNG on 12010)
-2. ComfyUI (12006), the tactical LLM server (12001), and the CLIP (12002) and
-   VLM (12004) scorers
+2. ComfyUI (12006), the tactical LLM server (12001), and the CLIP (12002) scorer
 3. Spring Boot pipeline (12000)
 
 Open the browser UI at `http://localhost:12000`.
