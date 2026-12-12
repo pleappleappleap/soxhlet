@@ -1142,8 +1142,13 @@ public class ConversationAgent implements Runnable {
         }
         // graph_ops may name a checkpoint; otherwise it comes from the workflow file
         String checkpoint = null;
-        java.util.regex.Matcher m = CKPT_NAME.matcher(args.path("graph_ops").toString());
-        if (m.find()) checkpoint = m.group(1);
+        JsonNode opsList = args.has("graph_ops") ? listArg(args.get("graph_ops")) : null;
+        if (opsList != null)
+            for (JsonNode op : opsList)          // a set_input op names the checkpoint as its value
+                if ("set_input".equals(op.path("op").asText()) && "ckpt_name".equals(op.path("input").asText())
+                        && !op.path("value").asText("").isBlank())
+                    checkpoint = op.path("value").asText();
+        java.util.regex.Matcher m = CKPT_NAME.matcher("");
         if (checkpoint == null && !workflow.isBlank()) {
             try {
                 m = CKPT_NAME.matcher(Files.readString(mgr.workflowsDir.resolve(workflow)));
@@ -1193,7 +1198,8 @@ public class ConversationAgent implements Runnable {
 
     private String executeToolCall(String toolName, String argsJson, List<ObjectNode> conversation, int conversationBase) {
         log.info("Tool call [" + conversationId.substring(0, 8) + "]: " + toolName
-                + (argsJson.length() > 2 ? " " + argsJson.substring(0, Math.min(120, argsJson.length())) : ""));
+                + (argsJson.length() > 2 ? " " + argsJson.substring(0,
+                        Math.min("submit_generation".equals(toolName) ? 900 : 120, argsJson.length())) : ""));
         String status = statusFor(toolName, argsJson);
         if (status != null) announce(status);
         return switch (toolName) {
@@ -1812,6 +1818,25 @@ public class ConversationAgent implements Runnable {
         return "";
     }
 
+    /** A JSON array given as an array or as text holding one (and an empty string as an empty array), else null. */
+    private JsonNode listArg(JsonNode v) {
+        if (v == null || v.isNull()) return mgr.mapper.createArrayNode();
+        if (v.isArray()) return v;
+        if (v.isTextual()) {
+            String t = v.asText().strip();
+            if (t.isEmpty()) return mgr.mapper.createArrayNode();
+            try {
+                JsonNode parsed = mgr.mapper.readTree(t);
+                return parsed != null && parsed.isArray() ? parsed : null;
+            } catch (Exception e) { return null; }
+        }
+        return null;
+    }
+
+    private static String abbreviate(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max) + "...";
+    }
+
     // -- New tool: submit_generation --------------------------------------------
 
     private String executeSubmitGeneration(String argsJson) {
@@ -1830,8 +1855,19 @@ public class ConversationAgent implements Runnable {
                             + "or as {\"KSampler\": {...}, \"EmptyLatentImage\": {...}}. Submit again with those.";
                 synth.set("generate_params", wp.normalized());
             }
-            if (args.has("loras"))      synth.set("generate_loras",    args.get("loras"));
-            if (args.has("graph_ops"))  synth.set("generate_graph_ops", args.get("graph_ops"));
+            // Every tool argument is declared as a string, so a list may arrive as JSON text. Read it as a
+            // list or refuse it: an argument that is accepted and then ignored is a silent failure.
+            for (String key : new String[]{"loras", "graph_ops"}) {
+                if (!args.has(key)) continue;
+                JsonNode list = listArg(args.get(key));
+                if (list == null)
+                    return "[BAD " + key.toUpperCase() + "] `" + key + "` must be a JSON array (for example "
+                            + (key.equals("graph_ops")
+                                ? "[{\"op\": \"set_input\", \"id\": \"4\", \"input\": \"ckpt_name\", \"value\": \"model.safetensors\"}]"
+                                : "[{\"name\": \"file.safetensors\", \"strength_model\": 0.8, \"strength_clip\": 0.8}]")
+                            + "), or omitted. Nothing was submitted. Got: " + abbreviate(args.get(key).toString(), 200);
+                synth.set(key.equals("loras") ? "generate_loras" : "generate_graph_ops", list);
+            }
             String negative = args.path("negative").asText("").strip();
             if (!negative.isEmpty()) {
                 String problem = checkNegativeSupported(args.path("workflow").asText(""));
