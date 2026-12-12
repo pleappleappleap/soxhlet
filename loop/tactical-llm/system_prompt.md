@@ -163,7 +163,9 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
     full; tie your change to them.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
-  - params: KSampler/EmptyLatentImage overrides object (optional)
+  - params: generation settings to override (optional): cfg, steps, sampler, scheduler,
+    denoise, and the image size as width and height, e.g. {"cfg": 8, "steps": 30,
+    "width": 640, "height": 896}. A setting the pipeline does not know is an error
   - loras: array of {name, strength_model, strength_clip} (optional)
   - graph_ops: array of graph op objects (optional)
 
@@ -403,7 +405,9 @@ submit_generation(prompt, why, negative, workflow, model, params, loras, graph_o
     full; tie your change to them.
   - workflow: workflow filename from get_available_models (optional)
   - model: sd15 | flux | auto (optional)
-  - params: KSampler/EmptyLatentImage overrides object (optional)
+  - params: generation settings to override (optional): cfg, steps, sampler, scheduler,
+    denoise, and the image size as width and height, e.g. {"cfg": 8, "steps": 30,
+    "width": 640, "height": 896}. A setting the pipeline does not know is an error
   - loras: array of {name, strength_model, strength_clip} (optional)
   - graph_ops: array of graph op objects (optional)
 

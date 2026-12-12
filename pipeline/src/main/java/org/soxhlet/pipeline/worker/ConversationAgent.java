@@ -904,11 +904,11 @@ public class ConversationAgent implements Runnable {
             }
             String base = workflowBaseNegative(wf);
             String negative = NegativePrompt.merge(base, args.path("negative").asText("").strip());
-            JsonNode params = args.path("params");
+            ObjectNode params = WorkflowParams.normalize(args.path("params")).normalized();
             boolean extras = (args.path("loras").isArray() && args.path("loras").size() > 0)
                     || (args.path("graph_ops").isArray() && args.path("graph_ops").size() > 0);
             ApproachGuard.Use proposed = new ApproachGuard.Use(args.path("prompt").asText("").strip(), negative,
-                    params.isMissingNode() || params.isNull() ? "{}" : params.toString(), wf, extras);
+                    params.toString(), wf, extras);
             List<RetryGuard.Attempt> attempts = loadAttempts();
             Double lastIntent = attempts.isEmpty() ? null : attempts.get(attempts.size() - 1).intentScore();
             return ApproachGuard.evaluate(earlier, proposed, lastIntent);
@@ -1089,18 +1089,11 @@ public class ConversationAgent implements Runnable {
                 if (m.find()) checkpoint = m.group(1);
             } catch (Exception ignored) { /* the note just omits the checkpoint */ }
         }
-        JsonNode params = args.path("params");
-        if (params.isTextual()) {
-            try { params = mgr.mapper.readTree(params.asText()); } catch (Exception e) { params = mgr.mapper.createObjectNode(); }
-        }
         List<String> parts = new ArrayList<>();
         if (!workflow.isBlank()) parts.add("workflow " + workflow);
         if (checkpoint != null) parts.add("checkpoint " + checkpoint);
-        if (params.has("width") && params.has("height"))
-            parts.add(params.path("width").asText() + "×" + params.path("height").asText());
-        if (params.has("steps"))   parts.add(params.path("steps").asText() + " steps");
-        if (params.has("cfg"))     parts.add("cfg " + params.path("cfg").asText());
-        if (params.has("sampler")) parts.add(params.path("sampler").asText());
+        // Describe the settings as the worker will apply them, not as the agent happened to spell them.
+        parts.addAll(WorkflowParams.describe(WorkflowParams.normalize(args.path("params")).normalized()));
         JsonNode loras = args.path("loras");
         if (loras.isArray() && loras.size() > 0) {
             List<String> names = new ArrayList<>();
@@ -1722,7 +1715,14 @@ public class ConversationAgent implements Runnable {
             synth.put("generate_prompt",   args.path("prompt").asText(""));
             if (args.has("workflow"))   synth.put("generate_workflow", args.get("workflow").asText());
             if (args.has("model"))      synth.put("generate_model",    args.get("model").asText());
-            if (args.has("params"))     synth.set("generate_params",   args.get("params"));
+            if (args.has("params")) {
+                WorkflowParams.Result wp = WorkflowParams.normalize(args.get("params"));
+                if (!wp.problems().isEmpty())
+                    return "[BAD PARAMS] " + String.join("; ", wp.problems()) + ". Settings are cfg, steps, sampler, "
+                            + "scheduler, denoise (sampler) and width, height, batch_size (image size), either flat "
+                            + "or as {\"KSampler\": {...}, \"EmptyLatentImage\": {...}}. Submit again with those.";
+                synth.set("generate_params", wp.normalized());
+            }
             if (args.has("loras"))      synth.set("generate_loras",    args.get("loras"));
             if (args.has("graph_ops"))  synth.set("generate_graph_ops", args.get("graph_ops"));
             String negative = args.path("negative").asText("").strip();
