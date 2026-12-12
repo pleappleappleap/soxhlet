@@ -504,6 +504,10 @@ window.addEventListener('error', e => showFatal('Page error: ' + e.message + ' (
 window.addEventListener('unhandledrejection', e => showFatal('Page error: ' + (e.reason?.message || e.reason)));
 
 // ── State ──────────────────────────────────────────────────────────────────────
+// How many chat messages to load for a conversation. A run with many images has far more
+// than 30 (each generation adds several), so the window must reach back to the start.
+const CHAT_HISTORY_LIMIT = 2000;
+
 const state = {
   // conversations: [{ conversation_id, name, expanded, workflows: [{workflow_id, name, workflow_path, run_id, conversation_id}] }]
   conversations:  [],
@@ -632,7 +636,7 @@ function connectChatWs() {
 
 async function reloadHistory() {
   if (!state.activeConvId) return;
-  const hist = await api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=30`);
+  const hist = await api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`);
   const msgs = document.getElementById('chat-messages');
   msgs.innerHTML = '';
   (hist.chat || []).forEach(m => appendChatMsg(m.role, m.content, m.created_at));
@@ -880,7 +884,7 @@ async function switchConversation(convId) {
   msgs.innerHTML = '';
   document.getElementById('btn-send').disabled = true;
   try {
-    const hist = await api('GET', `/history?conversation_id=${convId}&workflow_id=&limit=30`);
+    const hist = await api('GET', `/history?conversation_id=${convId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`);
     if (hist.chat?.length) {
       hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
     }
@@ -915,7 +919,7 @@ async function selectWorkflow(wf) {
   if (state.activeConvId && wf.workflow_id) {
     try {
       const hist = await api('GET',
-        `/history?conversation_id=${state.activeConvId}&workflow_id=${wf.workflow_id}&limit=30`);
+        `/history?conversation_id=${state.activeConvId}&workflow_id=${wf.workflow_id}&limit=${CHAT_HISTORY_LIMIT}`);
       if (hist.chat?.length) {
         hist.chat.forEach(m => appendChatMsg(m.role, m.content, m.created_at));
       }
@@ -1218,7 +1222,7 @@ api('GET', '/conversations').then(convs => {
   if (initConv) {
     loadGallery(state.activeConvId);
   }
-  api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=30`)
+  api('GET', `/history?conversation_id=${state.activeConvId}&workflow_id=&limit=${CHAT_HISTORY_LIMIT}`)
     .then(hist => {
       if (hist.chat?.length) {
         const msgs = document.getElementById('chat-messages');
