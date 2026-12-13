@@ -326,7 +326,7 @@ prereqs-system: k8s-install
 # Sentinel files (venv/.installed, loop/scorers/venv/.installed) let Make
 # skip reinstallation when nothing has changed.
 prereqs-python: venv/.installed loop/scorers/venv/.installed loop/ComfyUI/venv/.installed \
-                loop/tactical-llm/venv/.installed
+                loop/ComfyUI/venv/.manager-installed loop/tactical-llm/venv/.installed
 
 # Optional: vLLM, for serving NVFP4 checkpoints on NVIDIA Blackwell (linux.server: vllm).
 # It has its own venv because it pins its own torch. Not part of `make setup`.
@@ -360,6 +360,13 @@ loop/ComfyUI/venv/.installed: loop/ComfyUI/main.py
 	loop/ComfyUI/venv/bin/pip install -r loop/ComfyUI/requirements.txt
 	@touch loop/ComfyUI/venv/.installed
 	@echo "==> ComfyUI venv ready."
+
+# ComfyUI-Manager ships inside ComfyUI; its package is separate and launch.sh
+# starts ComfyUI with --enable-manager. Own marker so existing venvs get it too.
+loop/ComfyUI/venv/.manager-installed: loop/ComfyUI/venv/.installed loop/ComfyUI/manager_requirements.txt
+	loop/ComfyUI/venv/bin/pip install -r loop/ComfyUI/manager_requirements.txt
+	@touch loop/ComfyUI/venv/.manager-installed
+	@echo "==> ComfyUI-Manager installed."
 
 # Install ComfyUI custom nodes by cloning their repos directly.
 # Nodes installed:

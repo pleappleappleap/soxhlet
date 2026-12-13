@@ -51,4 +51,4 @@ if [ "$LISTEN" = "0.0.0.0" ]; then
 fi
 
 # shellcheck disable=SC2086
-exec python main.py --listen "$LISTEN" --port "$PORT" $EXTRA_ARGS
+exec python main.py --listen "$LISTEN" --port "$PORT" --enable-manager $EXTRA_ARGS
