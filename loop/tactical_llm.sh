@@ -42,6 +42,7 @@ _resolve() {
     fi
 
     LLM_MODEL="$LLM_DIR/$LLM_NAME"
+    LLM_LISTEN=$(component_listen tactical_llm)
 }
 
 # mlx_vlm.server loads its model on the first request and lists no model before then. The pipeline
@@ -78,7 +79,7 @@ _start() {
             "$SVENV/bin/python" -m mlx_vlm.server \
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
-            --host 0.0.0.0
+            --host "$LLM_LISTEN"
         _warm >>"$PIDDIR/tactical_llm.log" 2>&1 &
     elif [ "$LLM_BACKEND" = "vllm" ]; then
         # NVFP4 checkpoint on Blackwell. Untested. Tool calling is enabled because
@@ -92,7 +93,7 @@ _start() {
             "$VLLM_VENV/bin/python" -m vllm.entrypoints.openai.api_server \
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
-            --host 0.0.0.0 \
+            --host "$LLM_LISTEN" \
             --max-model-len "$LLM_CTX" \
             --kv-cache-dtype fp8 \
             --enable-auto-tool-choice \
@@ -113,7 +114,7 @@ _start() {
         # Untested on CUDA.
         LLM_MOE=$(yq '.tactical.model.linux.n_cpu_moe // "all"' "$CFG" 2>/dev/null)
         : "${LLM_MOE:=all}"
-        set -- -m "$LLM_MODEL" --host 0.0.0.0 --port "$LLM_PORT" -c "$LLM_CTX" -ngl 999 --jinja
+        set -- -m "$LLM_MODEL" --host "$LLM_LISTEN" --port "$LLM_PORT" -c "$LLM_CTX" -ngl 999 --jinja
         if [ "$LLM_MOE" = "all" ]; then
             set -- "$@" --cpu-moe
         else

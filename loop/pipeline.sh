@@ -16,6 +16,10 @@ if command -v yq >/dev/null 2>&1 && [ -f "$SOXHLET_ROOT/config.yaml" ]; then
     fi
 fi
 
+# Spring's server.address, from compute.pipeline.listen (default 127.0.0.1).
+SERVER_ADDRESS=$(component_listen pipeline)
+export SERVER_ADDRESS
+
 case "${1:-status}" in
     start)
         if [ ! -d "$PIPELINE_CLASSES" ]; then

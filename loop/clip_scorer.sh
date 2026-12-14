@@ -7,19 +7,20 @@ export SOXHLET_ROOT PYTHONPATH="$SOXHLET_ROOT"
 CFG="$SOXHLET_ROOT/config.yaml"
 PORT=$(yq '.sidecars.clip_scorer.port // 12002' "$CFG" 2>/dev/null)
 : "${PORT:=12002}"
+LISTEN=$(component_listen clip_scorer)
 
 case "${1:-status}" in
     start)
         component_start clip_scorer \
             "$SVENV/bin/uvicorn" clip_scorer:app \
             --app-dir "$SCORERS" \
-            --host 0.0.0.0 --port "$PORT" ;;
+            --host "$LISTEN" --port "$PORT" ;;
     stop)    component_stop clip_scorer ;;
     restart) component_stop clip_scorer
              component_start clip_scorer \
                  "$SVENV/bin/uvicorn" clip_scorer:app \
                  --app-dir "$SCORERS" \
-                 --host 0.0.0.0 --port "$PORT" ;;
+                 --host "$LISTEN" --port "$PORT" ;;
     status)  component_status clip_scorer ;;
     health)
         if component_check_healthy "http://localhost:${PORT}/health"; then

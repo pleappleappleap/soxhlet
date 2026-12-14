@@ -21,6 +21,7 @@ _resolve() {
     : "${LLM_SERVER_URL:=http://localhost:12005/v1}"
     LLM_PORT=$(echo "$LLM_SERVER_URL" | sed 's|.*://[^:/]*:||; s|/.*||')
     : "${LLM_PORT:=12005}"
+    LLM_LISTEN=$(component_listen strategic_llm)
 
     LLM_DIR=$(yq '.strategic.model.dir' "$CFG" 2>/dev/null)
     [ "$LLM_DIR" = "auto" ] || [ -z "$LLM_DIR" ] && LLM_DIR="$SCORERS/models/strategic"
@@ -53,7 +54,7 @@ _start() {
             "$SVENV/bin/python" -m mlx_lm.server \
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
-            --host 0.0.0.0
+            --host "$LLM_LISTEN"
     elif [ "$LLM_BACKEND" = "vllm" ]; then
         # NVFP4 checkpoint on Blackwell. Untested. Tool calling is enabled because
         # the pipeline's agent uses OpenAI-style tools; the FP8 KV cache halves
@@ -66,7 +67,7 @@ _start() {
             "$VLLM_VENV/bin/python" -m vllm.entrypoints.openai.api_server \
             --model "$LLM_MODEL" \
             --port "$LLM_PORT" \
-            --host 0.0.0.0 \
+            --host "$LLM_LISTEN" \
             --max-model-len "$LLM_CTX" \
             --kv-cache-dtype fp8 \
             --enable-auto-tool-choice \
@@ -87,7 +88,7 @@ _start() {
         # Untested on CUDA.
         LLM_MOE=$(yq '.strategic.model.linux.n_cpu_moe // "all"' "$CFG" 2>/dev/null)
         : "${LLM_MOE:=all}"
-        set -- -m "$LLM_MODEL" --host 0.0.0.0 --port "$LLM_PORT" -c "$LLM_CTX" -ngl 999 --jinja
+        set -- -m "$LLM_MODEL" --host "$LLM_LISTEN" --port "$LLM_PORT" -c "$LLM_CTX" -ngl 999 --jinja
         if [ "$LLM_MOE" = "all" ]; then
             set -- "$@" --cpu-moe
         else

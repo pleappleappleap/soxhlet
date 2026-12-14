@@ -14,7 +14,8 @@ LISTEN=$(yq '.compute.comfyui.listen' "$CFG")
 PORT=$(yq '.compute.comfyui.port // 12006' "$CFG")
 DEVICE_ID=$(yq '.compute.comfyui.device_id' "$CFG")
 # yq emits "null" for absent keys; normalise to empty
-[ "$LISTEN"    = "null" ] && LISTEN="0.0.0.0"
+[ "$LISTEN"    = "null" ] && LISTEN="127.0.0.1"
+[ -z "$LISTEN" ] && LISTEN="127.0.0.1"
 [ "$PORT"      = "null" ] && PORT="12006"
 [ "$DEVICE_ID" = "null" ] && DEVICE_ID=""
 

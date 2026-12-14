@@ -77,16 +77,27 @@ compute:
   #   cuda  — NVIDIA CUDA (Linux/Windows)
   #   rocm  — AMD ROCm (Linux; uses CUDA device naming in PyTorch)
   #   cpu   — CPU only
+  #
+  # listen: the address a component accepts connections on. Every component below has one.
+  #   127.0.0.1  this machine only (the default when the key is absent or blank)
+  #   0.0.0.0    every network interface
+  #   a host IP  that one interface only (e.g. a LAN or VPN address)
+  # None of these services has authentication, so anyone who can reach a port can use it
+  # (ComfyUI, with its Manager, can install code and models). Open one only on a network you trust.
+  # If the pipeline runs inside the k8s cluster (k8s/sidecars/*.yaml reach the host through
+  # host.lima.internal), the host services it calls (tactical_llm, clip_scorer, comfyui) need 0.0.0.0.
+  # The middleware (postgres, artemis, searxng) is forwarded to localhost only by middleware.sh.
+  # Takes effect at the next `soxhlet.sh restart`.
   comfyui:
     backend: auto
-    listen: 0.0.0.0       # address ComfyUI binds to; 0.0.0.0 = all interfaces
-                          # set to 127.0.0.1 to restrict to localhost only
+    listen: 127.0.0.1
     port: 12006
     device_id:            # optional: integer device index passed as --default-device
                           # useful when multiple GPUs are present (e.g. eGPU via Thunderbolt)
                           # omit or leave blank to use the default device
   clip_scorer:
     backend: auto
+    listen: 127.0.0.1
   # tactical_llm and strategic_llm backend is platform-determined:
   #   macOS:          mlx_lm.server (MLX native; MoE expert arrays demand-paged by MLX)
   #   Linux:          llama.cpp's llama-server (GGUF; MoE experts in system RAM) by
@@ -95,8 +106,13 @@ compute:
   # via uname and choose the server (on Linux, from linux.server).
   tactical_llm:
     backend: auto
+    listen: 127.0.0.1
   strategic_llm:
     backend: auto
+    listen: 127.0.0.1
+  # The pipeline: its web UI and API (port 12000).
+  pipeline:
+    listen: 127.0.0.1
 
 thresholds:
   clip: 0.15        # Coarse category check only: catches "got fruit instead of person", not character identity

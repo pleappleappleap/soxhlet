@@ -25,6 +25,17 @@ _yq_resolve() {
     echo "${val:-}"
 }
 
+# Address a component binds to: compute.NAME.listen in config.yaml, 127.0.0.1 when unset.
+# 0.0.0.0 means every interface. Usage: LISTEN=$(component_listen tactical_llm)
+component_listen() {
+    local val
+    val=$(yq ".compute.$1.listen" "$CFG" 2>/dev/null)
+    case "$val" in
+        ""|null) echo "127.0.0.1" ;;
+        *)       echo "$val" ;;
+    esac
+}
+
 # Print one health-table row. A component that is not running shows "stopped"
 # and is not a failure; a running component must pass its health check.
 # Usage: component_health_row NAME URL [MATCH]   (returns 1 if running but unhealthy)
