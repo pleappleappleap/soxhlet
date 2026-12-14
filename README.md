@@ -170,6 +170,10 @@ directly.
 - **Logs**: `/tmp/ai-loop/<component>.log`
 - **Message contracts**: `MESSAGES.md` documents every address, publisher, consumer, payload, and endpoint
 
+**Network exposure**: every component listens on `127.0.0.1` by default. Each has a
+`compute.<name>.listen` setting in `config.yaml`. None of them has authentication, so open one
+(`0.0.0.0`) only on a network you trust. See *Network exposure* in `INSTALL.md`.
+
 ## Tests
 
 ```bash

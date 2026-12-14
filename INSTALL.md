@@ -242,6 +242,42 @@ NVIDIA present, CUDA; AMD ROCm present, ROCm; otherwise CPU. Set
 The models behind the tactical LLM and strategic LLM are also chosen in
 `config.yaml` (see the comments in `config.yaml.default`).
 
+### Network exposure
+
+Every component listens on `127.0.0.1` (this machine only) by default. Each
+one has a `listen` setting under `compute`:
+
+| Setting | Serves | Port |
+|---|---|---|
+| `compute.pipeline.listen` | the web UI (chat, gallery) and the API | 12000 |
+| `compute.comfyui.listen` | ComfyUI, including ComfyUI-Manager | 12006 |
+| `compute.tactical_llm.listen` | the tactical LLM's OpenAI-compatible API | 12001 |
+| `compute.strategic_llm.listen` | the strategic LLM's API | 12005 |
+| `compute.clip_scorer.listen` | the CLIP scorer | 12002 |
+
+Set a value to `0.0.0.0` to accept connections on every interface, or to one
+host address (a LAN or VPN address) to use that interface only. A change
+takes effect at the next `./soxhlet.sh restart`.
+
+**None of these services has authentication.** Anyone who can reach a port can
+use it:
+
+- The web UI lets them talk to the agent, start generations, and read the
+  stored images and chat history.
+- ComfyUI lets them run any workflow. Its Manager can install custom nodes,
+  which run code on this machine, and download models.
+- The LLM API lets them use the model with no limits, and the model is
+  uncensored.
+
+Open a port only on a network you control and trust, and keep it off an
+untrusted LAN, shared Wi-Fi, or any network that is reachable from the
+internet. The middleware (Postgres, Artemis, SearXNG) is forwarded to
+`localhost` only and has no setting.
+
+If the pipeline runs inside the k8s cluster, it reaches the host's LLM, CLIP
+scorer and ComfyUI through `host.lima.internal`. Those three must then listen
+on `0.0.0.0`.
+
 ---
 
 ## 5. First Run
